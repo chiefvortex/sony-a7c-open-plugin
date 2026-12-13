@@ -121,6 +121,13 @@
 
 ---
 
+## 📱 社区配套工具：导片（CardPick）
+
+- **开源仓库**：[niubima948-ctrl/CardPick](https://github.com/niubima948-ctrl/CardPick)（严格非商用，保留本项目署名）
+- **简介**：面向 Sony α7C 等微单的原生 Android 导片与 SD 卡管理工具，支持手机连接读卡器高速选片导入与管理照片，并支持 α7C 开源插件的一键在线更新与 SD 卡同步管理（早期试验版本，持续完善中）。
+
+---
+
 ## 📁 仓库目录概览
 
 ```text
