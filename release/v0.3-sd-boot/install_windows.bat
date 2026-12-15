@@ -4,7 +4,7 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 echo ============================================================================
-echo  Sony a7C (ILCE-7C FW 2.00) SD-Boot v0.5.0 Installer ^& Manager
+echo  Sony a7C (ILCE-7C FW 2.00) SD-Boot v0.5.1 Installer ^& Manager
 echo ============================================================================
 echo.
 
