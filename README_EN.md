@@ -219,10 +219,13 @@ Feedback, bug reports, and color tuning discussions are welcome (please include 
 
 - **GitHub Issues (Recommended)**: [Open an Issue](https://github.com/waisiwei17/sony-a7c-open-plugin/issues)
 - **Author WeChat**: `wxid_otx86wdj4kxe22` (please include `a7c` in your friend request note)
-- **WeChat Discussion Group (`a7c-open-plugin`)**:
+- **WeChat Discussion Groups (Group 1 nearly full — Group 2 recommended for new members)**:
 
-<p align="left">
-  <img src="docs/assets/wechat_group_qr.jpg" width="240" alt="WeChat Discussion Group a7c-open-plugin" />
-</p>
+<table>
+  <tr>
+    <td align="center"><strong>Group 1: <code>a7c-open-plugin</code> (nearly full)</strong><br /><img src="docs/assets/wechat_group_qr.jpg" width="220" alt="WeChat Group 1 a7c-open-plugin" /></td>
+    <td align="center"><strong>Group 2: <code>a7c-open-plugin (2)</code> (recommended)</strong><br /><img src="docs/assets/wechat_group_2_qr.jpg" width="220" alt="WeChat Group 2 a7c-open-plugin (2)" /></td>
+  </tr>
+</table>
 
-> Note: WeChat group QR codes expire after 7 days. If the QR code has expired, please add `wxid_otx86wdj4kxe22` (note `a7c`) or leave a message in GitHub Issues for an updated invite.
+> Note: WeChat group QR codes expire after 7 days (currently valid until **12/28**). If a QR code has expired or a group is full, please add `wxid_otx86wdj4kxe22` (note `a7c`) or leave a message in GitHub Issues for an updated invite.
