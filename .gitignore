@@ -23,6 +23,8 @@ __pycache__/
 *.h
 *.S
 *.ld
+!experimental/remote_transfer_fw200/*.h
+!experimental/remote_transfer_fw200/native_t.ld
 *.dcp
 *.ARW
 *.arw
