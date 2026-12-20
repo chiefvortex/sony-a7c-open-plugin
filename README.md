@@ -141,6 +141,13 @@
 
 ---
 
+## 📱 社区配套工具：CardPick
+
+- **开源仓库**：[niubima948-ctrl/CardPick](https://github.com/niubima948-ctrl/CardPick)（PolyForm Noncommercial 1.0.0，严格非商用，保留本项目署名）
+- **简介**：面向 Sony α7C 等微单摄影师的原生 Android 读卡选片与 SD 卡插件管理工具，支持手机直连读卡器高速选片导入与 `AspectCrop` 无损裁切图预览，并支持 α7C 开源插件的一键校验更新（纯 SHA-256 版本比对、备份回滚、SMOD/ZVC/SOUNDS 格式与硬上限校验）、手机素材库批量导入与在线滤镜包管理。
+
+---
+
 ## 📁 仓库目录概览
 
 ```text
