@@ -1,7 +1,22 @@
-# 用户升级路径与日常使用问答（`v0.5.1`）
+# 用户升级路径与日常使用问答（`v1.0`）
 
 > 对应工具：`release/v0.3-sd-boot/deploy_a7c_sd_boot.py` 与 `install_windows.bat`
-> 👉 如需手把手完整安装步骤（含两阶段 Zadig 驱动教程与 macOS/Linux 命令），请看 **[`MANUAL_INSTALL.md`](MANUAL_INSTALL.md)**；使用 AI 助手自动部署请看 **`DEPLOY_FOR_AGENT.md`**。
+> 👉 如需手把手完整安装步骤（含两阶段 Zadig 驱动教程与 macOS/Linux 命令），请看 **[`MANUAL_INSTALL.md`](MANUAL_INSTALL.md)**；使用 AI 助手自动部署请看 **`DEPLOY_FOR_AGENT.md`**（English: **`DEPLOY_FOR_AGENT_EN.md`**）。
+
+---
+
+## 🚀 老版本（`v0.3.x`～`v0.5.1`）升级到 `v1.0` 一键指南（推荐原地覆写重装）
+
+> [!IMPORTANT]
+> **`v1.0` 同时升级了机身 6 件套底座（含彻底根治 Issue #2 的 `zvc_fl4.ko`）与全部 6 个核心 `.mod`（首次提供中/英文双版本）！**
+> 升级方式非常简单：**直接原地覆写重装一遍，不需要先卸载旧版，不需要重装 Zadig 驱动，SD 卡原有的照片、`/ZVC/` 滤镜包与 `/SOUNDS/` 音效都会完整保留。**
+
+1. **下载解压完整包**：中文用户选 **`a7c-open-plugin-v1.0-sd-boot.zip`**；英文界面用户选 **`a7c-open-plugin-v1.0-sd-boot-en.zip`**。
+2. **更新 SD 卡（读卡器）**：运行 `install_windows.bat` 选 **`[2]`**（或执行 `deploy_a7c_sd_boot.py --mode prepare-sd --sd-dir <盘符>`），写入 6 个核心最新 `.mod` 与 `a7c_extra_11.bin`。
+3. **原地覆写机身底座（连 USB）**：把 SD 卡插回相机，连接 USB，运行 `install_windows.bat` 选 **`[4]`**（或 `--mode install --confirm-install`）覆写新版 6 件套底座（`73,392 B`）。
+4. **拔电池冷启动**：拔掉 USB 关机 → **拔出电池静置 30 秒以上再装回开机** → 等 10–20 秒即可进入第 7 页 `Mods`！
+
+*(若你需要 `OpenGate32.mod` 或 `SoftSkinMenu.mod`，请另行下载 **`a7c-open-plugin-v1.0-optional-mods.zip`** 并先读完各自说明后再拷入 `SD:/mods/`。)*
 
 ---
 
@@ -11,22 +26,24 @@
 
 | 用户类型 | 升级前准备工作 | 操作步骤 | 升级后效果 |
 | --- | --- | --- | --- |
-| **0. 已安装过 `v0.3.x` / `v0.4.0` / `v0.5.0` SD 自启版** | ✅ 机身底座完全兼容，**无需连电脑、无需装驱动或重跑安装** | ① 在 Releases 下载对应精简包（`v0.5.0` 老用户仅更新本版改动可下 **`a7c-open-plugin-v0.5.1-update-only.zip`**，含 `MenuTouchFull.mod` v3.5.4 + `ScreenCal.mod` v2.2.3；若想一次同步全套 5 个核心 `.mod` 可下 **`a7c-open-plugin-v0.5.1-all-mods-only.zip`**；如需音效转换工坊 HTML 可下完整包并运行 `--mode prepare-sd`）<br>② 相机**关机**取出 SD 卡，把 `mods/*.mod` 复制覆盖进 **`SD:/mods/`**（保留原 `/ZVC/`）<br>③ 如需使用机内无损裁切，在 SD 卡根目录新建空文件夹 **`CROP`**（`SD:/CROP/`）；如需自定义快门音可建 **`SOUNDS`**（`SD:/SOUNDS/`）<br>④ 插回相机并**拔电池静置 30 秒以上再装回冷启动**，开机等 10–20 秒按 `MENU` 即可使用 | 即刻获得 `MenuTouchFull` v3.5.4 全菜单同步/触控升级、`ScreenCal` v2.2.3 矩阵色偏修复与 `[RGB]` 8 轴拖拽校色（以及 `AspectCrop` v1.0 / `ShutterSound` v2.1），原有 `/ZVC/` 滤镜完整保留 |
-| **1. 全新用户**（从未安装过） | 确认机型为 **α7C 一代（`ILCE-7C`）+ FW `2.00`**；开启蓝牙、关闭飞行模式、USB 设为大容量存储 | ① 用读卡器或 `--mode prepare-sd` 把 `mods/`（5 个 `.mod`）和 `ZVC/a7c_extra_11.bin` 写入 SD 卡<br>② 照 `DEPLOY_FOR_AGENT.md` 完成两阶段 Zadig `libusb-win32`（`054C:0D29` & `054C:0336`）<br>③ 运行一次 `--mode install --confirm-install`<br>④ 拔线并**拔电池 30 秒冷启动** | 插着插件 SD 卡开机约 10～20 秒自动出现第 7 页 `Mods`；后续加减插件或滤镜再也不用连电脑 |
-| **2. 本项目旧版纯 RAM 测试者**（`v0.1.x` / `v0.2.x`） | 无需卸载驱动！先**拔电池 30 秒**确保清干净旧版内存即可；原卡 `/ZVC/` 自用滤镜**完整保留** | ① 运行 `--mode prepare-sd --sd-dir <盘符>`（或手动把 `sd_card_files/` 拷入 SD 卡根目录）<br>② 连 USB 跑一次 `--mode install --confirm-install` 装入机身引导壳<br>③ 拔线拔电池冷启 | 告别每次重启重连电脑，保留已有全部 `/ZVC/` 滤镜包，一次性解锁 5 大插件与专属校色 |
-| **3. 早期阶段 2.3 内测版用户** | 无需重装驱动、无需手动卸载机身文件 | ① 运行 `--mode install --confirm-install`（覆盖最新 6 件套引导壳）<br>② 运行 `--mode prepare-sd` 同步更新 SD 卡 5 个 `.mod` 与扩展包 | 无缝升级到最新 `v0.5.1` 完整套件 |
+| **0. 已安装过 `v0.3.x` / `v0.4.0` / `v0.5.x` SD 自启版** | 无需卸载旧版、无需重装 Zadig 驱动！准备 `a7c-open-plugin-v1.0-sd-boot.zip`（或英文版 `sd-boot-en.zip`，保留原有 `/ZVC/` 与 `/SOUNDS/`） | ① 用读卡器运行 `--mode prepare-sd`（或 `install_windows.bat` 选 `[2]`）更新 6 个最新核心 `.mod`<br>② 如需无损裁切在根目录建 `CROP`、自定义快门音建 `SOUNDS`<br>③ 插线运行一次 `[3] check-only` + `[4] install` 原地覆盖新版 6 件套底座（`73,392 B`，含根治 Issue #2 的新 `zvc_fl4.ko`）<br>④ 拔线并**拔电池静置 30 秒以上冷启动** | 彻底根治 Issue #2 切包满 8 次报 `-28`、Off 自动清残留 Grid、Auto HDR/DRO 零栈加固，新增 `背屏 60fps`、全英文 `.mod` 可选及 4 插件全面加固，原有 `/ZVC/` 完整保留 |
+| **1. 全新用户**（从未安装过） | 确认机型为 **α7C 一代（`ILCE-7C`）+ FW `2.00`**；开启蓝牙、关闭飞行模式、USB 设为大容量存储 | ① 用读卡器或 `--mode prepare-sd` 把 `mods/`（6 个核心 `.mod`）和 `ZVC/a7c_extra_11.bin` 写入 SD 卡<br>② 照 `DEPLOY_FOR_AGENT.md` 完成两阶段 Zadig `libusb-win32`（`054C:0D29` & `054C:0336`）<br>③ 运行一次 `--mode install --confirm-install`<br>④ 拔线并**拔电池 30 秒冷启动** | 插着插件 SD 卡开机约 10～20 秒自动出现第 7 页 `Mods`；后续加减插件或滤镜再也不用连电脑 |
+| **2. 本项目旧版纯 RAM 测试者**（`v0.1.x` / `v0.2.x`） | 无需卸载驱动！先**拔电池 30 秒**确保清干净旧版内存即可；原卡 `/ZVC/` 自用滤镜**完整保留** | ① 运行 `--mode prepare-sd --sd-dir <盘符>`（或手动把 `sd_card_files/` 拷入 SD 卡根目录）<br>② 连 USB 跑一次 `--mode install --confirm-install` 装入机身引导壳<br>③ 拔线拔电池冷启 | 告别每次重启重连电脑，保留已有全部 `/ZVC/` 滤镜包，一次性解锁 6 大核心插件与专属校色 |
+| **3. 早期阶段 2.3 内测版用户** | 无需重装驱动、无需手动卸载机身文件 | ① 运行 `--mode install --confirm-install`（覆盖最新 6 件套引导壳）<br>② 运行 `--mode prepare-sd` 同步更新 SD 卡 6 个核心 `.mod` 与扩展包 | 无缝升级到最新 `v1.0` 完整套件 |
 | **4. 装过「其它第三方持久自启版」的用户** | ⚠️ **强烈警告：必须先彻底卸载第三方自启！** | ① 按原第三方项目的说明移除其持久化自启钩子与预加载配置<br>② 拔电池 30 秒冷启确认菜单回到纯净原厂 6 页签<br>③ 再按“全新用户”步骤检查与安装 | 新版安装器检测到未知 `/etc/ld.so.preload` 或 `/setting/zvc/zvc-boot.sh` 时会自动拦截（退出码 `3`），避免两套钩子冲突 |
 
-### 附：全量 `.mod` 插件文件名与功能对照表
+### 附：全量 `.mod` 插件文件名与功能对照表（6 默认核心 + 2 可选）
 
-| 插件文件名 | 版本 / 体积 | 核心功能简介 | 分发方式 |
+| 插件文件名 | 版本 / 菜单名（中 / 英） | 核心功能简介 | 分发方式 |
 | --- | --- | --- | --- |
-| `MenuTouchFull.mod` | **`v3.5.4`** (`11.3 KiB`) | **原生全菜单触控**（主菜单实时模型同步 + 1,500+ 拖动弹窗 + `Fn` 12 宫格全区 + 拍摄左侧列表 + 确认弹窗） | 默认预装 |
-| `LookPicker.mod` | `v2.2.3` (`61.6 KiB`) | 机内实时创意外观与胶片模拟（内置 α7C 校准 18 档 + 6 轴微调 + `/ZVC/` 热导入） | 默认预装 |
-| `AspectCrop.mod` | `v1.0` (`23.8 KiB`) | 构图遮罩与机内无损 JPEG 裁切（9 档自定义画幅 + `SD:/CROP/` 无损裁切） | 默认预装（`v0.4.0+`） |
-| `ShutterSound.mod` | `v2.1` (`13.4 KiB`) | 自定义电子快门音（3 档内置音色 + 不变调音量缩放 + `SD:/SOUNDS/*.bin`） | 默认预装（`v0.4.0+`） |
-| `ScreenCal.mod` | **`v2.2.3`** (`16.1 KiB`) | **硬件屏幕校色**（矩阵色偏修复 + sRGB D65 零压黑预设 + `[RGB]`/亮度 8 轴拖拽 + 75% 纯灰侧栏 + LCD/EVF 分离） | 默认预装（`v0.5.0+`） |
-| `SoftSkinMenu.mod` | 社区 PR #5 (`288 B`) | 解锁相机设置 1 第 `14/14` 页「柔肤效果」菜单（仅影响拍照 JPEG，移除前须先设回「关」） | 可选独立包（`optional-soft-skin.zip`） |
+| `MenuTouchFull.mod` | `v3.5.4` · `Menu Touch Full` (`11.3 KiB`) | **原生全菜单触控**（主菜单实时模型同步 + 1,500+ 拖动弹窗 + `Fn` 12 宫格全区 + 拍摄左侧列表 + 确认弹窗） | 默认核心 |
+| `LookPicker.mod` | **`v2.3.1`** · `Look Picker` (`61.5 KiB`) | **机内实时创意外观与胶片模拟**（新 18 档标定、`SD:/ZVC/LOOK_LOG.TSV` 切换日志、去 `/dev/mmca*` 残留、无限次 `/ZVC/` 热导入） | 默认核心（**`v1.0` 升级**） |
+| `AspectCrop.mod` | **`v1.1`** · `Aspect Crop` (`26.4 KiB`) | **构图遮罩与机内无损 JPEG 裁切**（去跨帧持句柄防卡关机、跨文件夹自动裁切、9 档画幅直出 `SD:/CROP/`） | 默认核心（**`v1.0` 加固**） |
+| `ShutterSound.mod` | **`v2.2`** · `快门音效` / `Shutter Sound` (`13.9 KiB`) | **自定义电子快门音**（修 `GEN_Label` 越界/42 槽虚表、去全局信号量钩子防死锁 + `SD:/SOUNDS/*.bin`） | 默认核心（**`v1.0` 加固**） |
+| `ScreenCal.mod` | **`v2.3.0`** · `屏幕校色` / `Screen Cal` (`16.9 KiB`) | **硬件屏幕校色**（关闭态零 VPH MMIO、时钟门控与全 `0` 复位守卫 + sRGB D65/`[RGB]` 8 轴拖拽） | 默认核心（**`v1.0` 加固**） |
+| `RearLcd60fps.mod` | **`v2.2`** · `背屏 60fps` / `Rear LCD 60fps` (`944 B`) | **背屏 60fps**（待机背屏真 59.94/50 fps，高/标画质与电池/USB 全场景即时生效，零 `Backup.bin` 写入） | 默认核心（**`v1.0` 新增**） |
+| `OpenGate32.mod` | **MIT** · `OpenGate 3:2` (`6.9 KiB`) | **OpenGate 3:2**（`@jbera123` 贡献；4K 24p NTSC 4000 行读出 + 3:2 预览 + SAR 27:32 + `tkhd` 3840×2560，含 `README_OpenGate32.md`） | 可选合集（`optional-mods.zip`） |
+| `SoftSkinMenu.mod` | PR #5 · `Soft Skin Menu` (`288 B`) | 解锁相机设置 1 第 `14/14` 页「柔肤效果」菜单（仅影响拍照 JPEG，移除前须先设回「关」） | 可选合集（`optional-mods.zip`） |
 
 ---
 
@@ -69,3 +86,16 @@
 - **绝不影响实拍 JPG / RAW 色彩**：`ScreenCal.mod` 只在内存中调整机内背屏硬件显示管线（绝不修改 `/setting/Backup.bin` 或相机图像编码），导出的 JPG 与 ARW 原始色彩 100% 不受影响；拔电池冷启动即回归原厂背屏。
 - **开箱即用与回放校色**：在 `Mods` 页点开 **`屏幕校色`** 时会自动启用 `01 sRGB 标准`（纯平 LUT 零暗部压死）中和 α7C 原屏偏黄偏绿；在**实时取景**或**相册回放看图**状态下均可呼出右侧 75% 透明纯中性灰窄栏，用**上/下方向键或后拨轮**切换 `00 原厂默认` / `01 sRGB 标准` / `02 sRGB 柔和` / `03 通透自然` / `04 户外强光`，切到 **`[微调]`**（`冷暖 / 绿品 / 饱和 / 反差`）或 **`[RGB]`**（`红 R / 绿 G / 蓝 B / 亮度`，预设页按左键一键直达）做 8 轴滑动拖拽或按键精细调节，按 **`OK`** 确认并收起侧栏。
 - **LCD / EVF 自动分离**：默认设为 **`仅背屏`**，当眼睛靠近取景器（EVF）时会自动还原 EVF 原厂色彩，移开眼睛回看背屏时自动恢复校准；如需在取景器内也启用校准，可在侧栏底部切换为 `同步EVF`。
+
+### Q9：`RearLcd60fps`（`背屏 60fps`）安全吗？费电吗？
+- **纯 RAM、即时生效**：不写 `Backup.bin` 或 `/tmp_bt`，不改直出照片/视频画质与 EVF 刷新率；在 `Mods` 页切换开/关后返回取景界面**立即生效**（无需切 EVF）。开启期间背屏与显示管线待机功耗会略有增加，随时关闭即可回落 30 fps 省电态。
+
+### Q10：`OpenGate 3:2` 在哪下载？使用时有哪些硬性注意事项？
+0. **可选下载**：`v1.0` 起 `OpenGate32.mod` 不默认打入 `sd-boot` / `all-mods`；请从 Releases 下载 **`a7c-open-plugin-v1.0-optional-mods.zip`**，按包内 `OpenGate32/README_OpenGate32.md` 选择中文版或英文版放入 `SD:/mods/` 并拔电池 30 秒冷启。
+1. **仅限 4K 24p NTSC**：不支持 PAL 4K 25p，也请勿在开启态下切换 NTSC/PAL 制式。
+2. **仅在全画幅拍照实时取景下点按开关**：兼容显示质量标准/高、EVF 与 `背屏 60fps`；若在 APS-C 下会提示 `需全幅 xx`，录像/回放会提示 `需P档 xx`/`需P关 xx`（均零写入、零硬件风险）。
+3. **暖开关机口诀**：建议关机前先回拍照档关闭 OpenGate；若忘记关闭就直接电源键关机了，下次开机**不要直接按录制**，先切回全幅拍照档点一次（显示 `OFF(130)` 干净还原原厂），想继续录再点一次进 `3:2 ON`。
+4. **常驻 Hook 还原方式**：纯 RAM 运行；`libmpr.so` 的 MP4 `tkhd` Hook 启用后随进程常驻，仅需拔电池 30 秒冷启动即可 100% 恢复原厂。
+
+### Q11：`LookPicker` 的 `SD:/ZVC/LOOK_LOG.TSV` 是什么？会频繁写卡吗？
+- 这是为外部按照片 EXIF 时间窗整理滤镜设计的轻量纯文本日志（11 列 TSV）：**仅当 SD 卡根目录已存在 `/ZVC/` 文件夹时才启用**（插件绝不自动创建 `/ZVC/`）；打开面板、浏览和 6 轴微调期间 **0 写卡**，只有收起面板且最终有效滤镜/包名/微调状态真的变化时才追加 1 行，满 `64 KiB` 自动轮转，任何异常均 fail-silent 不影响拍照。

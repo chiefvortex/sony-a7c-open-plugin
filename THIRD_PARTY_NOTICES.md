@@ -17,6 +17,7 @@
 | [`nolan2628/ZVE10-Plugin`](https://github.com/nolan2628/ZVE10-Plugin) | `b5ebe44b` | **GPL-3.0** | 感谢其在 Cortex-A5 `softfp` / `GLIBC` ABI 校验规范方面的工程经验参考。 |
 | [`PCIEARIA/A6400-Extra-Menu`](https://github.com/PCIEARIA/A6400-Extra-Menu) | `542bac01` | **PolyForm Noncommercial 1.0.0** | 感谢其在 BIONZ X 原生菜单与纯 RAM 注入领域的早期探索与经验总结。`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.` |
 | [`jbera123/sony-a7c-jerry`](https://github.com/jbera123/sony-a7c-jerry) | `3f8b2d5a` | **PolyForm Noncommercial 1.0.0** | 感谢其基于本项目适配 α7C 的早期探索与纯 RAM 快门音效行替换思路参考。 |
+| [`AlphaPrism-dev/prism-mods`](https://github.com/AlphaPrism-dev/prism-mods) | `14965ae2` | **MIT** | 感谢其在 BIONZ X Open Gate 传感器模式研究方面的参考思路。 |
 | [`751K/sony-look-bridge`](https://github.com/751K/sony-look-bridge) | 社区参考 | **MIT**（代码与工具方法；附带第三方相机配置数据不涵盖 MIT） | 感谢其在索尼创意外观参数对比与管线对齐方法方面的开源研究参考。 |
 | [`abpy/FujifilmCameraProfiles`](https://github.com/abpy/FujifilmCameraProfiles) | 社区参考 | **CC BY-NC-SA 4.0** | 感谢社区整理的富士胶片模拟风格参考资料（遵循非商业、署名与同协议共享原则）。 |
 
@@ -27,8 +28,13 @@
 以下 MIT 版权与许可声明适用于随本仓库及发行包一同分发的上游 MIT 组件：
 
 1. **`bionz-x-research` (`mlv2` / SMOD v2 架构参考与衍生)**：`Copyright (c) 2026 ivica00` (MIT License)
-2. **`zvc_fl4.ko`（源自早期 MIT `ZV-E10-Custom-LUT` α7C 移植件）与 `zve10_senser.py` (`zv-e10-toolkit`)**：`Copyright (c) 2026 dino2048` (MIT License)
+2. **`zvc_fl4.ko`（源自早期 MIT `ZV-E10-Custom-LUT` commit `12c8fa4f` 与 `a7c-look-picker` α7C FW 2.00 锚点，已在 `v1.0` 由协作者 `jerry / @jbera123` 升级两代 Grid 回收与零栈 Gamma 路径，仅通过 `write(2)` fd 与用户态 `.mod` 隔离）与 `zve10_senser.py` (`zv-e10-toolkit`)**：`Copyright (c) 2026 dino2048` & `Copyright (c) 2026 Sony a7C (ILCE-7C) Open Plugin Project Contributors` (MIT License)
 3. **`Sony-PMCA-RE` (`pmca/` USB 通信层)**：`Copyright (c) 2015 ma1co` (MIT License)
+4. **`OpenGate32.mod`（`OpenGate 3:2` 开放式取景插件）**：由协作者 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献并经项目安全加固，`Copyright (c) 2026 jbera123` & `Sony a7C Open Plugin Project Contributors`（Clean-Room **MIT License**，致谢 `ivica00/bionz-x-research` 与 `AlphaPrism-dev/prism-mods` `14965ae2`）。
+5. **`RearLcd60fps.mod`（`背屏 60fps` / `Rear LCD 60fps` 插件）**：`Copyright (c) 2026 Sony a7C (ILCE-7C) Open Plugin Project Contributors`（Clean-Room **MIT License**，致谢 `ivica00/bionz-x-research` `E0740` 概念来源）。
+6. **社区生态与可选贡献致谢**：
+   - **`CardPick`（导片）**：[`niubima948-ctrl/CardPick`](https://github.com/niubima948-ctrl/CardPick) — 由 **[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 开发（**PolyForm Noncommercial 1.0.0**，严格非商用，外部独立 Android 配套工具，不随本包分发）。
+   - **`SoftSkinMenu.mod`（柔肤菜单解锁，PR #5）**：由 **[@reproducepark](https://github.com/reproducepark)** 贡献（按本仓库 **PolyForm Noncommercial 1.0.0** 作为可选插件收录于 `optional-mods.zip`）。
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

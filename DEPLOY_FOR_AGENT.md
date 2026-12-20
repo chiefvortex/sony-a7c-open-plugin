@@ -1,8 +1,13 @@
-# AI Agent 零失误安全部署与升级手册 — Sony α7C (ILCE-7C FW 2.00) `v0.5.1`
+# AI Agent 零失误安全部署与升级手册 — Sony α7C (ILCE-7C FW 2.00) `v1.0`
 
 > **官方发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
-> **当前发行内容**：SD 卡脱机自动加载底座 + **`MenuTouchFull` v3.5.4（主菜单实时模型同步 + `Fn` / 左侧列表 / 确认弹窗全触控）** + **`LookPicker` v2.2.3（内置 18 档 + 扩展 11 档包 `a7c_extra_11.bin`）** + **`AspectCrop` v1.0（构图遮罩与无损裁切）** + **`ShutterSound` v2.1（自定义快门音 + `a7c_sound_studio.html`）** + **`ScreenCal` v2.2.3（硬件矩阵色偏修复 + sRGB D65 零压黑预设 + `[RGB]`/亮度 8 轴拖拽校色）**
+> **当前发行内容**：全栈加固版 SD 卡脱机自动加载底座（`73,392 B`，含 `jerry / @jbera123` 贡献、彻底根治 Issue #2 切换满 8 次报错与 Auto HDR 零栈加固的 `zvc_fl4.ko`）+ **6 个稳定核心 `.mod`（提供中文版与纯英文版双发行包）**：**`MenuTouchFull` v3.5.4** + **`LookPicker` v2.3.1（新 18 档标定 + `LOOK_LOG.TSV` 日志 + 无限次 `/ZVC/` 热切换 + `a7c_extra_11.bin`）** + **`AspectCrop` v1.1** + **`ShutterSound` v2.2（+ `a7c_sound_studio.html`）** + **`ScreenCal` v2.3.0** + **`RearLcd60fps` v2.2（`背屏 60fps` / `Rear LCD 60fps`）**
+> *(可选进阶/实验模块 `OpenGate32.mod` 与 `SoftSkinMenu.mod` 统一收纳在 `a7c-open-plugin-v1.0-optional-mods.zip` 中按需安装；English guide: `DEPLOY_FOR_AGENT_EN.md`)*
 > **可审计安全性**：部署器 `deploy_a7c_sd_boot.py` 与 `vendor_usb/` **全明文开源**，内置固件双重版本锁、第三方钩子冲突硬拦截与 `MANIFEST.sha256` 校验，**绝不触碰 `/usr`、`/system` 或任何原厂固件分区**，且随时支持一键 `--mode uninstall` 彻底还原。
+
+> [!IMPORTANT]
+> **老版本（`v0.3.x` / `v0.4.0` / `v0.5.x`）升级 `v1.0` 强制指引**：
+> 因 `v1.0` 同时升级了 **机身 6 件套底座（含 `zvc_fl4.ko`）与全部 6 个核心 `.mod`**，遇到老用户升级时**请直接执行「全量原地覆写重装」**：① `--mode prepare-sd` 更新 6 个核心 `.mod`（自动保留 `/ZVC/` 与 `/SOUNDS/`）→ ② `--mode install --confirm-install` 原地覆盖底座（**免卸载旧版、免重装 Zadig 驱动**）→ ③ **拔线拔电池 30 秒以上冷启动**。不要走仅拷 SD 卡的快捷路径！
 
 ---
 
@@ -32,17 +37,20 @@
 开始前，请一次性向用户核对以下问题：
 1. 相机是否为 **Sony α7C 一代（`ILCE-7C`）**，且 **MENU → 设置 → 版本** 显示 **`Ver. 2.00`**？
 2. 相机是否已设置 **蓝牙功能 = 开**、**飞行模式 = 关**、**USB 连接 = 大容量存储器 (Mass Storage)**？
-3. **你是以下哪一类用户？**
+3. **选择语言版本**：
+   - 中文核心 `.mod`：`a7c-open-plugin-v1.0-sd-boot.zip`（默认）
+   - 英文核心 `.mod`：`a7c-open-plugin-v1.0-sd-boot-en.zip`（或仓库稀疏检出时传 `--lang en`）
+4. **你是以下哪一类用户？**
    - **类型 A（全新用户）**：以前从未安装过任何相机插件；
    - **类型 B（旧版纯 RAM 用户）**：曾用过本项目 `v0.1.x` / `v0.2.x` 纯 RAM 体验版（`deploy_a7c_beta.py`）——*只需先拔电池 30 秒清空旧内存即可，Zadig 驱动和原 `/ZVC/` 滤镜包均可直接复用*；
-   - **类型 C（已装 `v0.3.x` / `v0.4.0` / `v0.5.0` 或早期内测用户）**：*若已装过 `v0.3.0`～`v0.5.0` 正式版且底座未改，只需用读卡器运行 Step 3 (`--mode prepare-sd`) 更新 SD 卡 `\mods\` 再拔电池冷启即可，**无需连 USB 或重装底座**！早期内测版再原地运行 `--mode install` 覆盖 6 件套即可*；
+   - **类型 C（已装 `v0.3.x` / `v0.4.0` / `v0.5.x` 或早期内测用户）**：*升级到 **`v1.0`** **无需卸载旧版也无需重装 Zadig 驱动**！请依次运行 Step 3（`--mode prepare-sd` 更新 6 个核心 `.mod`，保留 `/ZVC/` 与 `/SOUNDS/`）与 Step 5（`--mode install --confirm-install` 原地覆写含 `zvc_fl4.ko` 的新版 6 件套底座），再拔电池 30 秒冷启即可！（不要只更新 SD 卡。）*
    - **类型 D（装过其它第三方持久自启版）**：曾安装过其它社区项目的开机自启钩子——*⚠️ 必须先按原项目指南彻底卸载第三方自启，并拔电池冷启确认菜单恢复纯净原厂 6 页签，再开始本教程！*
 
 ---
 
 ## Step 1：获取 `release/v0.3-sd-boot/` 发行目录
 
-推荐让用户从 GitHub Releases 下载最新 **`a7c-open-plugin-v0.5.1-sd-boot.zip`** 并解压（若用户更偏好手工操作，可指引其查阅同目录的 `MANUAL_INSTALL.md`）；或用 Git 稀疏检出仅拉取发行包目录：
+推荐让用户从 GitHub Releases 下载最新 **`a7c-open-plugin-v1.0-sd-boot.zip`**（英文版选 **`a7c-open-plugin-v1.0-sd-boot-en.zip`**）并解压（若用户更偏好手工操作，可指引其查阅同目录的 `MANUAL_INSTALL.md`）；或用 Git 稀疏检出仅拉取发行包目录：
 
 ```powershell
 git clone --filter=blob:none --no-checkout --depth 1 https://github.com/waisiwei17/sony-a7c-open-plugin.git a7c-sd-boot
@@ -52,7 +60,7 @@ git checkout
 cd release\v0.3-sd-boot
 ```
 
-检查目录下必须存在：`deploy_a7c_sd_boot.py`、`install_windows.bat`、`a7c_pack_lut_bundle.py`、`a7c_sound_studio.html`、`MANIFEST.sha256`、`requirements.txt`、`vendor_usb\`、`payloads\boot_shell\`（6 个文件）与 `sd_card_files\`（`mods\` 5 个 `.mod` + `ZVC\a7c_extra_11.bin`）。
+检查目录下必须存在：`deploy_a7c_sd_boot.py`、`install_windows.bat`、`a7c_pack_lut_bundle.py`、`a7c_sound_studio.html`、`MANIFEST.sha256`、`requirements.txt`、`vendor_usb\`、`payloads\boot_shell\`（6 个文件）与 `sd_card_files\`（`mods\` 6 个核心 `.mod` + `ZVC\a7c_extra_11.bin`）。*(若用 git 稀疏检出并希望写英文版 `.mod`，在 Step 2/3 命令加 `--lang en`。)*
 
 ---
 
@@ -75,8 +83,9 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -B deploy_a7c_sd_boot.py --mode prepare-sd --sd-dir F:\
 ```
-- 本操作**完全保留**卡里原有的照片目录与已有的 `/ZVC/*.bin` 滤镜，只写入最新的 5 个插件（`mods/MenuTouchFull.mod`、`mods/LookPicker.mod`、`mods/AspectCrop.mod`、`mods/ShutterSound.mod`、`mods/ScreenCal.mod`）与扩展包 `ZVC/a7c_extra_11.bin` 并自动回读校验 SHA-256。
-- 完成后让用户把 SD 卡插回相机（若用户已是 `v0.3.x` / `v0.4.0` / `v0.5.0` SD-boot 机身，可直接跳到 Step 6 拔电池冷启动验收！）。
+- 本操作**完全保留**卡里原有的照片目录、已有的 `/ZVC/*.bin` 滤镜与 `/SOUNDS/*.bin` 音效，只写入最新的 6 个核心稳定插件（`mods/MenuTouchFull.mod`、`mods/LookPicker.mod`、`mods/AspectCrop.mod`、`mods/ShutterSound.mod`、`mods/ScreenCal.mod`、`mods/RearLcd60fps.mod`）与扩展包 `ZVC/a7c_extra_11.bin` 并自动回读校验 SHA-256。
+- **可选插件提示**：若用户明确需要 `OpenGate32.mod` 或 `SoftSkinMenu.mod`，引导其单独下载 **`a7c-open-plugin-v1.0-optional-mods.zip`** 并先读完 `README_OpenGate32.md` / `README_SoftSkinMenu.md` 再手动拷入 `SD:/mods/`。
+- 完成后让用户把 SD 卡插回相机（仅当已装过 **`v1.0` 同代底座** 时才可跳过 Step 4/5；从 `v0.3.x`–`v0.5.1` 升级到 `v1.0` 请务必继续执行 Step 4 只读体检与 Step 5 原地覆写底座以获取新 `zvc_fl4.ko`！）。
 
 ---
 
@@ -98,7 +107,7 @@ python -m venv .venv
 
 ## Step 5：安装 / 升级机身引导壳（`--mode install`）
 
-向用户说明本次仅把已校验的 6 件套（`64,088 B`）写入 `/setting/a7c_boot/` 与 `/etc/ld.so.preload` 并全部回读验证 SHA-256（不修改 `/usr` 或系统分区，随时可 `--mode uninstall`），获得明确确认后运行：
+向用户说明本次仅把已校验的 6 件套（`73,392 B`）写入 `/setting/a7c_boot/` 与 `/etc/ld.so.preload` 并全部回读验证 SHA-256（不修改 `/usr` 或系统分区，随时可 `--mode uninstall`），获得明确确认后运行：
 
 ```powershell
 .\.venv\Scripts\python.exe -B deploy_a7c_sd_boot.py --mode install --confirm-install --usb-backend auto
@@ -111,7 +120,7 @@ python -m venv .venv
 
 1. 让用户拔掉 USB 线 → 相机电源拨 `OFF` → **拔出电池静置 30 秒以上**；
 2. 确认插着刚才写好的 SD 卡、蓝牙保持开启，装回电池并开机；
-3. **静等约 10～20 秒**，按 `MENU` 验证顶栏第 7 页 **`Mods`**，逐一确认 `Menu Touch Full`（全菜单触控同步、`Fn` 12 宫格、左侧列表与确认弹窗）、`Look Picker`（含 `[导入]` 页 `a7c_extra_11`）、`Aspect Crop`（构图遮罩 / 无损裁切输出至 `SD:/CROP/`）、`快门音效`（支持 `◀▶` 静默切音效、`OK` 试听与 `/SOUNDS/*.bin`）与 **`屏幕校色`**（`ScreenCal` v2.2.3：首开默认 `01 sRGB 标准`，`上/下` 切预设、`[微调]`/`[RGB]` 8 轴拖拽调节、`OK` 确认收起、取景与回放直调）；
+3. **静等约 10～20 秒**，按 `MENU` 验证顶栏第 7 页 **`Mods`**，逐一确认 6 个核心稳定模块：`Menu Touch Full`（全菜单触控同步、`Fn` 12 宫格、左侧列表与确认弹窗）、`Look Picker` v2.3.1（新 18 档标定、`[导入]`/`[Packs]` 页 `a7c_extra_11` 与 `SD:/ZVC/LOOK_LOG.TSV`）、`Aspect Crop`（构图遮罩 / 无损裁切输出至 `SD:/CROP/`）、`快门音效`/`Shutter Sound`（`◀▶` 静默切音效、`OK` 试听与 `/SOUNDS/*.bin`）、`屏幕校色`/`Screen Cal`（`ScreenCal` v2.3.0：`01 sRGB 标准`/`01 sRGB Std`、`[微调]`/`[RGB]` 8 轴拖拽、EVF 自动还原）以及 **`背屏 60fps`/`Rear LCD 60fps`**（`RearLcd60fps` v2.2：即时 59.94/50 fps 开关）。*(若另行从 `optional-mods.zip` 安装了 `OpenGate32.mod`，务必按 `README_OpenGate32.md` 仅在全画幅拍照实时取景 + 4K 24p NTSC 下操作！)*
    - *注：若刚开机太快按了 `MENU` 暂时只看到 6 页，退回取景画面多等几秒再按 `MENU` 即可。*
 4. **日常切换“插件卡 ↔ 普通卡恢复原厂”口诀**：请告知用户——更换普通卡恢复原厂 6 页签或换回插件卡启用时，**直接拔插一次电池**即是最干净、100% 稳定的切态方式。
 
