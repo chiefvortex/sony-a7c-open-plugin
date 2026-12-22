@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone Fail-Closed SD-Boot Deployer & Uninstaller — Sony ILCE-7C (FW 2.00) v1.0.
+"""Standalone Fail-Closed SD-Boot Deployer & Uninstaller — Sony ILCE-7C (FW 2.00) v1.0.1.
 
 ZERO external repository dependencies: only requires Python 3.10+, ./vendor_usb/, ./payloads/,
 ./sd_card_files/, and `pip install -r requirements.txt` (pyusb, libusb-package, pycryptodomex).
@@ -206,7 +206,7 @@ SD_CARD_ARTIFACTS: tuple[SdFileSpec, ...] = (
     ),
 )
 
-# Locked EN SD card payloads (7 files, 157,524 B total; 6 core .mod = 133,784 B <= 600 KiB limit)
+# Locked EN SD card payloads (7 files, 157,520 B total; 6 core .mod = 133,780 B <= 600 KiB limit)
 SD_CARD_ARTIFACTS_EN: tuple[SdFileSpec, ...] = (
     SdFileSpec(
         rel_src="sd_card_files/mods/MenuTouchFull.mod",
@@ -217,26 +217,26 @@ SD_CARD_ARTIFACTS_EN: tuple[SdFileSpec, ...] = (
     SdFileSpec(
         rel_src="sd_card_files/mods/LookPicker.mod",
         sd_rel_dest="mods/LookPicker.mod",
-        expected_bytes=62904,
-        expected_sha256="2bbee4a1709292eae7d6bf21d6c681f6fef9832bcefb613bd4db5066fe760afc",
+        expected_bytes=62872,
+        expected_sha256="429967df9b1683c83e52630e95ca56cb01996385ef082d8a56d0969cc59a7e3c",
     ),
     SdFileSpec(
         rel_src="sd_card_files/mods/AspectCrop.mod",
         sd_rel_dest="mods/AspectCrop.mod",
-        expected_bytes=26932,
-        expected_sha256="0e11e3454f404d93ce3396855d2e247386d8ba63a23be89ad5d1fd95de7dceb6",
+        expected_bytes=26944,
+        expected_sha256="efc2332b075d7205ea39eef95504c151abdab14a59f2b3123d18c1ce243593ef",
     ),
     SdFileSpec(
         rel_src="sd_card_files/mods/ShutterSound.mod",
         sd_rel_dest="mods/ShutterSound.mod",
-        expected_bytes=14208,
-        expected_sha256="9b19cbb58505aa7ee94c1ce9ab1a779a61782458985390a4619e27dd4c00c49b",
+        expected_bytes=14212,
+        expected_sha256="0e03199b3ea8e417f9a56a4371229462a70dc93d0ccf23198989ced71b8b8a13",
     ),
     SdFileSpec(
         rel_src="sd_card_files/mods/ScreenCal.mod",
         sd_rel_dest="mods/ScreenCal.mod",
-        expected_bytes=17228,
-        expected_sha256="6fea0548d52a79c39f1304f6ac4be451f743a7a4c2a10e49b448eaeaede3a774",
+        expected_bytes=17240,
+        expected_sha256="bfbb66858c0beb090694864e104a3f08af6ed1cd4e48830ff0805ec17f1e943e",
     ),
     SdFileSpec(
         rel_src="sd_card_files/mods/RearLcd60fps.mod",
@@ -252,7 +252,7 @@ SD_CARD_ARTIFACTS_EN: tuple[SdFileSpec, ...] = (
     ),
 )
 
-_EN_LOOK_PICKER_SHA256 = "2bbee4a1709292eae7d6bf21d6c681f6fef9832bcefb613bd4db5066fe760afc"
+_EN_LOOK_PICKER_SHA256 = "429967df9b1683c83e52630e95ca56cb01996385ef082d8a56d0969cc59a7e3c"
 
 
 def validate_boot_dest(path: str) -> str:

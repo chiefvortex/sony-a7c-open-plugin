@@ -1,4 +1,4 @@
-# Sony α7C (ILCE-7C) Open Plugin Project — `v1.0` SD-Boot & Full Bilingual Suite
+# Sony α7C (ILCE-7C) Open Plugin Project — `v1.0.1` SD-Boot & Full Bilingual Suite
 
 <p align="center"><strong>简体中文</strong> | <a href="README_EN.md">English</a></p>
 
@@ -22,9 +22,9 @@
 - 🔊 **自定义电子快门音（`ShutterSound.mod` v2.2）**：3 档内置音色 + 4 档不变调音量 + SD 卡 `/SOUNDS/*.bin` 热替换（配套离线浏览器音效工坊）；
 - ⚡ **背屏 60fps 流畅取景（`RearLcd60fps.mod` v2.2，🆕 新增）**：解锁待机背屏真 **59.94 fps（NTSC）/ 50.00 fps（PAL）** 实时取景，开关即刻生效、零 `Backup.bin` 写入；
 - 🌍 **首次推出全英文版 `.mod`（1:1 对等体验）**：6 个核心稳定插件与可选 `OpenGate32.mod` 均同步提供纯英文版（`sd-boot-en.zip` / `all-mods-en.zip` / `DEPLOY_FOR_AGENT_EN.md`）；
-- 🎬 **可选进阶：4K 24p 3:2 开放式取景 OpenGate（`OpenGate32.mod`，社区 `@jbera123` 贡献）**：收录于独立可选包 **`a7c-open-plugin-v1.0-optional-mods.zip`**（附完整使用注意事项 `README_OpenGate32.md`）。
+- 🎬 **可选进阶：4K 24p 3:2 开放式取景 OpenGate（`OpenGate32.mod`，社区 `@jbera123` 贡献）**：收录于独立可选包 **`a7c-open-plugin-v1.0.1-optional-mods.zip`**（附完整使用注意事项 `README_OpenGate32.md`）。
 
-> **🏆 特别致谢**：衷心感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2 的 8 次切包限制 + Auto HDR 零栈加固）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick（导片）](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5）与可选英文 UI 润色 / 离线英文音效工坊（PR #13）、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 独立维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**，以及所有持续反馈与贡献代码的社区开发者！
+> **🏆 特别致谢**：衷心感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2 的 8 次切包限制 + Auto HDR 零栈加固）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick（导片）](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5）与英文 UI 润色 / 离线英文音效工坊（PR #13，已正式整合进 `v1.0.1`）、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 独立维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**，以及所有持续反馈与贡献代码的社区开发者！
 
 > **安全边界**：零系统分区写入，支持 SD 卡根目录建 0 字节空文件 `A7C_OFF` 临时跳过回原厂，或随时运行 `--mode uninstall` 彻底卸载；拔插电池冷启即可干净切换插件态与纯原厂态。
 
@@ -38,10 +38,10 @@
 
 ---
 
-## ✨ `v1.0` 里程碑：全栈稳定性大升级、Issue #2 根治、全英文版与可选扩展
+## ✨ `v1.0.1` 更新说明（整合 PR #13 英文 UI 润色与离线英文音效工坊）
 
 > [!IMPORTANT]
-> **🔥 `v1.0` 本次核心升级速览**：本版**同步升级「机身 6 件套底座（含根治 Issue #2 的 `zvc_fl4.ko`）」与「6 个核心稳定 `.mod`（提供中/英文双版本）」**。**强烈推荐所有新老用户下载 `a7c-open-plugin-v1.0-sd-boot.zip`（中文）或 `a7c-open-plugin-v1.0-sd-boot-en.zip`（英文）原地覆写重装（免卸载、免重装驱动、保留 `/ZVC/` 与 `/SOUNDS/`）。** 若只需补装/切换核心 `.mod`，下载 `all-mods-zh.zip` 或 `all-mods-en.zip`；`OpenGate32.mod` 与 `SoftSkinMenu.mod` 收录在 `optional-mods.zip` 中按需自选。
+> **🔥 `v1.0.1` 小更新速览**：本版将 **PR #13**（`@reproducepark` 贡献的润色英文文案与离线英文版 `a7c_sound_studio_en.html`）正式整合进官方源码编译与发布包。**机身 6 件套底座与中文版 `.mod` 字节完全未变**——**中文 `v1.0` 用户无需更新**；**英文 `v1.0` 用户免连 USB，仅下载 `all-mods-en.zip` 覆盖 `SD:/mods/` 并拔电池 30 秒冷启即可**；`v0.3.x–v0.5.1` 老用户请下 `sd-boot.zip` / `sd-boot-en.zip` 原地覆写重装。
 
 ### 📋 全量 `.mod` 插件文件名与功能对照表（6 默认核心 + 2 可选）
 
@@ -125,8 +125,8 @@
 ## 🚀 快速开始（支持 AI 一键部署 & 手动安装 & 四类用户升级）
 
 ### 方式一：让 AI Agent 照着手册帮你零失误部署 / 升级（推荐最省心）
-下载 [**Releases**](https://github.com/waisiwei17/sony-a7c-open-plugin/releases) 中的 **`a7c-open-plugin-v1.0-sd-boot.zip`**（英文版选 **`a7c-open-plugin-v1.0-sd-boot-en.zip`**，或拉取 `release/v0.3-sd-boot/`），对你的 AI 助手发送：
-> **「请阅读 `DEPLOY_FOR_AGENT.md`，先确认我的相机属于哪一类用户，严格照步骤用 `deploy_a7c_sd_boot.py` 帮我安全写卡、校验并安装/升级 Sony α7C (FW 2.00) v1.0。」**
+下载 [**Releases**](https://github.com/waisiwei17/sony-a7c-open-plugin/releases) 中的 **`a7c-open-plugin-v1.0.1-sd-boot.zip`**（英文版选 **`a7c-open-plugin-v1.0.1-sd-boot-en.zip`**，或拉取 `release/v0.3-sd-boot/`），对你的 AI 助手发送：
+> **「请阅读 `DEPLOY_FOR_AGENT.md`，先确认我的相机属于哪一类用户，严格照步骤用 `deploy_a7c_sd_boot.py` 帮我安全写卡、校验并安装/升级 Sony α7C (FW 2.00) v1.0.1。」**
 
 👉 中文 AI 部署手册：**[`DEPLOY_FOR_AGENT.md`](DEPLOY_FOR_AGENT.md)** ｜ English AI Guide：**[`DEPLOY_FOR_AGENT_EN.md`](DEPLOY_FOR_AGENT_EN.md)**
 👉 用户升级路径 & 常见问答：**[`docs/UPGRADE_AND_FAQ.md`](docs/UPGRADE_AND_FAQ.md)**
@@ -135,7 +135,8 @@
 
 | 你的当前状态 | 操作要点 |
 | --- | --- |
-| **`0. 已安装过本项目 v0.3.x / v0.4.0 / v0.5.x SD 自启版`** | ✅ **无需卸载旧版、无需重装 Zadig 驱动！** 下载 **`a7c-open-plugin-v1.0-sd-boot.zip`**（英文版 `sd-boot-en.zip`）：<br>① 用读卡器跑一次 `--mode prepare-sd`（写入 6 个最新 `.mod`，保留原有 `/ZVC/` 与 `/SOUNDS/`）；<br>② 连线原地跑一次 `--mode install --confirm-install`（覆盖升级 6 件套底座与 `zvc_fl4.ko` 根治 Issue #2）；<br>③ 拔线并**拔电池静置 30 秒以上冷启动**。（补装/切语言可下 `all-mods-zh.zip` 或 `all-mods-en.zip`） |
+| **`0. 已安装过 v1.0 SD 自启版`** | 中文版**无需更新**；英文版**免连 USB**，下载 `a7c-open-plugin-v1.0.1-all-mods-en.zip` 覆盖 `SD:/mods/` 并拔电池 30 秒冷启 |
+| **`0b. 已安装过本项目 v0.3.x / v0.4.0 / v0.5.x SD 自启版`** | ✅ **无需卸载旧版、无需重装 Zadig 驱动！** 下载 **`a7c-open-plugin-v1.0.1-sd-boot.zip`**（英文版 `sd-boot-en.zip`）：<br>① 用读卡器跑一次 `--mode prepare-sd`（写入 6 个最新 `.mod`，保留原有 `/ZVC/` 与 `/SOUNDS/`）；<br>② 连线原地跑一次 `--mode install --confirm-install`（覆盖升级 6 件套底座与 `zvc_fl4.ko` 根治 Issue #2）；<br>③ 拔线并**拔电池静置 30 秒以上冷启动**。（补装/切语言可下 `all-mods-zh.zip` 或 `all-mods-en.zip`） |
 | **1. 全新用户（从未装过）** | 准备 α7C 一代 FW `2.00` + 蓝牙开/飞行模式关 → 用 `prepare-sd` 或读卡器复制 `sd_card_files/`（`mods/` + `ZVC/`）到 SD 卡 → 走两阶段 Zadig 驱动运行一次 `install` → 拔电池 30 秒冷启 |
 | **2. 本项目旧版纯 RAM 用户（`v0.1.x` / `v0.2.x`）** | 无需卸驱动！拔电池清旧内存 → 用 `prepare-sd` 写入 `mods/` 与扩展包（原 `/ZVC/` 滤镜自动保留）→ 连线跑一次 `install` 升级为脱机自启 |
 | **3. 装过其它第三方持久自启版的用户** | ⚠️ **务必先按原项目方法彻底卸载干净并拔电池重启确认回原厂**！新版部署器检测到未知预加载项会自动**安全拦截拒绝安装（退出码 `3`）**，防止钩子冲突 |
@@ -145,7 +146,7 @@
 
 👉 **完整手动安装指南（含两阶段 Zadig 图解步骤、macOS/Linux 命令与常见报错速查）**：**[`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md)**
 
-- 下载并解压 `a7c-open-plugin-v1.0-sd-boot.zip`（或 `sd-boot-en.zip`）后，Windows 用户直接双击 **`install_windows.bat`**，按 `[1] 离线自检 → [2] 写 SD 卡 → [3] 连线体检/绑驱动 → [4] 安装` 即可完成；macOS / Linux 命令行步骤亦已附在 [`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md) 第三节。
+- 下载并解压 `a7c-open-plugin-v1.0.1-sd-boot.zip`（或 `sd-boot-en.zip`）后，Windows 用户直接双击 **`install_windows.bat`**，按 `[1] 离线自检 → [2] 写 SD 卡 → [3] 连线体检/绑驱动 → [4] 安装` 即可完成；macOS / Linux 命令行步骤亦已附在 [`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md) 第三节。
 - *(注：`v0.3.1` 已修复旧版 `v0.3.0` 误导入 `axmlparserpy`/`typeconstants` 冗余依赖的问题，Python `3.10`–`3.15` 仅需 `requirements.txt` 中的 3 个最小依赖即可运行。)*
 
 ### 方式三：自制 SD 卡 `.cube` LUT 滤镜包
@@ -156,7 +157,7 @@
 
 ## 🧩 可选 MOD 合集（默认不安装，按需自选）
 
-以下两个插件已统一打包进 **`a7c-open-plugin-v1.0-optional-mods.zip`**（未包含在默认 `sd-boot*.zip` / `all-mods-*.zip` 中），请先阅读各自说明后再拷入 `SD:/mods/` 并拔电池 30 秒冷启：
+以下两个插件已统一打包进 **`a7c-open-plugin-v1.0.1-optional-mods.zip`**（未包含在默认 `sd-boot*.zip` / `all-mods-*.zip` 中），请先阅读各自说明后再拷入 `SD:/mods/` 并拔电池 30 秒冷启：
 
 - **`OpenGate32.mod`（α7C FW `2.00` 4K 24p NTSC 3:2 开放式取景，协作者 `jerry / @jbera123` 贡献，Clean-Room MIT）**：
   - 提供中/英文两版 `.mod`（二选一），完整操作规则、**暖开关机恢复口诀**与 `FSL1` 状态栏对照表见 👉 **[`experimental/open_gate_fw200/README.md`](experimental/open_gate_fw200/README.md)**；
@@ -207,16 +208,16 @@
 │   ├── UPGRADE_AND_FAQ.md                 # v1.0 升级一键指南、四类用户矩阵与 FAQ
 │   └── assets/                            # 3 张实拍新老对比图（已剥离全部 EXIF/ICC）
 ├── experimental/
-│   ├── english_ui_fw200/                  # 🌍 可选英文版 UI 文案润色脚本与离线英文快门音效工坊（PR #13）
 │   ├── open_gate_fw200/                   # 🧩 可选进阶插件：OpenGate32.mod（中/英版 + 双语使用注意事项）
 │   └── soft_skin_menu_fw200/              # 🧩 可选社区实验插件：柔肤菜单源码、说明与 .mod
 └── release/
-    ├── v0.3-sd-boot/                      # ⭐ 主力推荐：v1.0 SD 卡脱机自启 + 核心 6 插件（中/英双版）
+    ├── v0.3-sd-boot/                      # ⭐ 主力推荐：v1.0.1 SD 卡脱机自启 + 核心 6 插件（中/英双版）
     │   ├── deploy_a7c_sd_boot.py          # 明文一键检查 / 写卡 / 安装 / 状态 / 卸载脚本（支持 --lang）
     │   ├── install_windows.bat            # Windows 双击菜单入口
     │   ├── MANUAL_INSTALL.md              # 打包随附手动安装教程副本
     │   ├── a7c_pack_lut_bundle.py         # .cube 转 ZVLOOK01 .bin 打包工具
-    │   ├── a7c_sound_studio.html          # ⭐ 离线快门音效转换工坊（MP3/WAV -> Sony SDS ADPCM .bin）
+    │   ├── a7c_sound_studio.html          # ⭐ 离线快门音效转换工坊（中文版，随 sd-boot.zip 分发）
+    │   ├── a7c_sound_studio_en.html       # 🌍 离线快门音效转换工坊（英文版，PR #13，随 sd-boot-en.zip 分发）
     │   ├── MANIFEST.sha256                # 19 份预编译产物（含中/英）精确 SHA-256 锁定清单
     │   ├── vendor_usb/                    # 明文 MIT USB 通信层
     │   ├── payloads/boot_shell/           # 机身引导壳 6 件套（73,392 B）

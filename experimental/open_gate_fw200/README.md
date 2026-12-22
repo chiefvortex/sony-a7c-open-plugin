@@ -9,7 +9,7 @@
 
 ## 为什么是「可选进阶插件」？
 
-`OpenGate32.mod` 在 **4K 24p NTSC** 下读出完整 3:2 传感器高度（4000 行）并压入 `3840×2160` 画面，同时提供背屏 3:2 预览、H.264 `SAR 27:32` 标记与 MP4 `tkhd` `3840×2560` 显示尺寸信息。由于它对**拍摄模式切换顺序**与**暖关机恢复**有明确的操作要求，因此自 `v1.0` 起不默认打包进 `sd-boot.zip` / `all-mods` 中，而是与 `SoftSkinMenu.mod` 一起收录在独立的 **`a7c-open-plugin-v1.0-optional-mods.zip`** 中，供有 3:2 开放式取景录像需求的用户按需安装。
+`OpenGate32.mod` 在 **4K 24p NTSC** 下读出完整 3:2 传感器高度（4000 行）并压入 `3840×2160` 画面，同时提供背屏 3:2 预览、H.264 `SAR 27:32` 标记与 MP4 `tkhd` `3840×2560` 显示尺寸信息。由于它对**拍摄模式切换顺序**与**暖关机恢复**有明确的操作要求，因此自 `v1.0` 起不默认打包进 `sd-boot.zip` / `all-mods` 中，而是与 `SoftSkinMenu.mod` 一起收录在独立的 **`a7c-open-plugin-v1.0.1-optional-mods.zip`** 中，供有 3:2 开放式取景录像需求的用户按需安装。
 
 ---
 
@@ -17,9 +17,9 @@
 
 无需重装机身引导壳、无需连接 USB。在相机**关机**状态下：
 
-1. 解压 `a7c-open-plugin-v1.0-optional-mods.zip`，在 `OpenGate32/` 中二选一：
+1. 解压 `a7c-open-plugin-v1.0.1-optional-mods.zip`，在 `OpenGate32/` 中二选一：
    - **中文版状态提示**：`OpenGate32/zh/mods/OpenGate32.mod`（`7,036 B`，SHA-256 `ece9dd1d58488da03de7d7191b29a6c252a349f0f43d0412cb7ebf5114674e0b`）
-   - **英文版状态提示**：`OpenGate32/en/mods/OpenGate32.mod`（`7,020 B`，SHA-256 `062298c8c0d53354ab5da4f0f672fb8c6f9758ccc9f2dd93b9345576594ea7fb`）
+   - **英文版状态提示**：`OpenGate32/en/mods/OpenGate32.mod`（`7,020 B`，SHA-256 `0aabebf44edd8f039ca95a49df43d16df94758dd70c2f22247b1329bd8fe5fe4`）
 2. 将所选的 **`OpenGate32.mod`** 拷贝到 SD 卡 **`SD:/mods/OpenGate32.mod`**（与现有插件同目录，不要同时放两份）。
 3. 安全弹出 SD 卡并插回相机 → **拔出电池静置 30 秒以上再装回开机** → 等待 10～20 秒，在 `MENU` 第 7 页 `Mods` 中即可看到 **`OpenGate 3:2`**。
 
@@ -52,7 +52,7 @@
 | `OFF` / `OFF(130)` | `OFF` / `OFF(130)` | 已干净还原为原厂 16:9 状态 |
 | `需全幅 xx` | `Need FF xx` | 当前处于 APS-C/Super 35mm 模式，请先切回全画幅 |
 | `需P档 xx` | `Need Photo xx` | 当前不在拍照实时取景（如录像/回放），请切回 P/A/S/M 拍照档开启（零写入） |
-| `需P关 xx` | `PhotoOff xx` | 当前不在拍照实时取景，请切回全画幅拍照档再点击关闭（零写入） |
+| `需P关 xx` | `P to OFF xx` | 当前不在拍照实时取景，请切回全画幅拍照档再点击关闭（零写入） |
 | `仅支持NTSC` | `NTSC Only` | 当前相机为 PAL 制式，不支持 4K 25p，请切换至 NTSC |
 | `管线 xxxx` / `需关 xxxx` | `Pipe xxxx` / `Busy xxxx` | 管线正忙，请退回空闲的拍照实时取景稍候重试 |
 | `写入已回滚` | `Rolled Back` | 校验保护触发，已安全回滚未保留异常状态 |
@@ -76,7 +76,7 @@
 
 ## Why Is This an Optional Advanced Mod?
 
-`OpenGate32.mod` reads out the full 3:2 sensor height (4000 lines) in **4K 24p NTSC** squeezed into `3840×2160`, providing 3:2 rear LCD preview, H.264 `SAR 27:32` signaling, and an MP4 `tkhd` `3840×2560` display matrix header. Because it requires a specific **mode-switching sequence** and **warm power-cycle recovery discipline**, it is NOT bundled in the default `sd-boot` or `all-mods` packs starting in `v1.0`. It is shipped in the standalone **`a7c-open-plugin-v1.0-optional-mods.zip`** archive alongside `SoftSkinMenu.mod`.
+`OpenGate32.mod` reads out the full 3:2 sensor height (4000 lines) in **4K 24p NTSC** squeezed into `3840×2160`, providing 3:2 rear LCD preview, H.264 `SAR 27:32` signaling, and an MP4 `tkhd` `3840×2560` display matrix header. Because it requires a specific **mode-switching sequence** and **warm power-cycle recovery discipline**, it is NOT bundled in the default `sd-boot` or `all-mods` packs starting in `v1.0`. It is shipped in the standalone **`a7c-open-plugin-v1.0.1-optional-mods.zip`** archive alongside `SoftSkinMenu.mod`.
 
 ---
 
@@ -84,8 +84,8 @@
 
 No USB session or boot-shell reinstall is required. With the camera **powered OFF**:
 
-1. Extract `a7c-open-plugin-v1.0-optional-mods.zip` and choose ONE build under `OpenGate32/`:
-   - **English status bar**: `OpenGate32/en/mods/OpenGate32.mod` (`7,020 B`, SHA-256 `062298c8c0d53354ab5da4f0f672fb8c6f9758ccc9f2dd93b9345576594ea7fb`)
+1. Extract `a7c-open-plugin-v1.0.1-optional-mods.zip` and choose ONE build under `OpenGate32/`:
+   - **English status bar**: `OpenGate32/en/mods/OpenGate32.mod` (`7,020 B`, SHA-256 `0aabebf44edd8f039ca95a49df43d16df94758dd70c2f22247b1329bd8fe5fe4`)
    - **Chinese status bar**: `OpenGate32/zh/mods/OpenGate32.mod` (`7,036 B`, SHA-256 `ece9dd1d58488da03de7d7191b29a6c252a349f0f43d0412cb7ebf5114674e0b`)
 2. Copy the chosen **`OpenGate32.mod`** to **`SD:/mods/OpenGate32.mod`** (do not copy both).
 3. Eject safely, insert the SD card into the camera, **pull the battery for `>= 30s`**, power ON, wait 10–20s, and open `MENU` → tab 7 **`Mods`** → **`OpenGate 3:2`**.
@@ -119,7 +119,7 @@ No USB session or boot-shell reinstall is required. With the camera **powered OF
 | `OFF` / `OFF(130)` | `OFF` / `OFF(130)` | Cleanly restored to stock 16:9 |
 | `Need FF xx` | `需全幅 xx` | APS-C/Super 35mm is active; switch back to Full-Frame |
 | `Need Photo xx` | `需P档 xx` | Not in Photo Live-View (e.g., Movie/Playback); switch to Photo mode to enable (zero writes) |
-| `PhotoOff xx` | `需P关 xx` | Not in Photo Live-View; switch back to Full-Frame Photo mode to disable (zero writes) |
+| `P to OFF xx` | `需P关 xx` | Not in Photo Live-View; switch back to Full-Frame Photo mode to disable (zero writes) |
 | `NTSC Only` | `仅支持NTSC` | Camera is set to PAL; switch to NTSC (4K 24p) |
 | `Pipe xxxx` / `Busy xxxx` | `管线 xxxx` / `需关 xxxx` | Pipeline busy; return to idle Photo Live-View and retry |
 | `Rolled Back` | `写入已回滚` | Guard verification rolled back safely |
