@@ -5,8 +5,9 @@
 > **官方发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **许可证**：**PolyForm Noncommercial License 1.0.0**（**严格禁止任何商业用途；引用或二次分发须保留本仓库署名，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)**）
 > **支持机身与固件**：**仅限 Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `Ver. 2.00`**（`/version.txt == 39119_05.2021111501`）
->
-> **机身显示 `Ver. 2.03`？** 请参阅[社区独立维护的 FW 2.03 中文适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter/releases/tag/v1.0)。安装器、机身底座和 SD 卡插件须与固件版本对应，请勿与本仓库的 FW 2.00 文件混用。
+
+> [!NOTE]
+> **机身固件为 `Ver. 2.03`？** 本仓库发行包**仅适用于 `Ver. 2.00`**；`Ver. 2.03` 用户请参阅下方 [社区固件移植入口](#community-fw203)（第三方独立维护，**严禁与 `Ver. 2.00` 文件混用**）。
 
 ---
 
@@ -23,7 +24,7 @@
 - 🌍 **首次推出全英文版 `.mod`（1:1 对等体验）**：6 个核心稳定插件与可选 `OpenGate32.mod` 均同步提供纯英文版（`sd-boot-en.zip` / `all-mods-en.zip` / `DEPLOY_FOR_AGENT_EN.md`）；
 - 🎬 **可选进阶：4K 24p 3:2 开放式取景 OpenGate（`OpenGate32.mod`，社区 `@jbera123` 贡献）**：收录于独立可选包 **`a7c-open-plugin-v1.0-optional-mods.zip`**（附完整使用注意事项 `README_OpenGate32.md`）。
 
-> **🏆 特别致谢**：衷心感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2 的 8 次切包限制 + Auto HDR 零栈加固）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick（导片）](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5），以及所有持续反馈与贡献代码的社区开发者！
+> **🏆 特别致谢**：衷心感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2 的 8 次切包限制 + Auto HDR 零栈加固）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick（导片）](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5）、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 独立维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**，以及所有持续反馈与贡献代码的社区开发者！
 
 > **安全边界**：零系统分区写入，支持 SD 卡根目录建 0 字节空文件 `A7C_OFF` 临时跳过回原厂，或随时运行 `--mode uninstall` 彻底卸载；拔插电池冷启即可干净切换插件态与纯原厂态。
 
@@ -167,7 +168,21 @@
 
 ---
 
-## 📱 社区配套工具：CardPick
+## 🌐 社区生态与固件移植
+
+> 以下项目均由社区开发者独立维护，遵循 **PolyForm Noncommercial 1.0.0**（严格非商用并保留本仓库署名）。相关使用咨询与 Bug 反馈请直接提交至对应项目仓库 Issues。
+
+<a id="community-fw203"></a>
+
+### 🔧 固件移植：Sony α7C FW `2.03` 社区适配版（`@yyffqq261020-yu`）
+
+- **独立维护仓库**：[yyffqq261020-yu/sony-a7c-fw203-adapter](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)（PolyForm Noncommercial 1.0.0，严格非商用，保留本项目署名）
+- **适用范围**：仅限 **Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `Ver. 2.03`**（当前主要提供中文版适配包，具体包含插件与实测覆盖范围以对方仓库最新 Release 说明为准）。
+- **使用与安全须知**：
+  - **严禁跨版本混用**：`Ver. 2.00` 与 `Ver. 2.03` 的安装器、机身底座（`/setting/a7c_boot/`）及 SD 卡 `.mod` 插件完全不通用，请勿混装或交叉升级；
+  - **验证边界说明**：本仓库主线当前聚焦 `Ver. 2.00` 新功能研发，**未对 `Ver. 2.03` 适配包进行真机逐项验收**。安装或升级前，请务必阅读对方仓库的发布验证记录与 `KNOWN_ISSUES.md`，并自行核对下载文件 SHA-256 校验和。
+
+### 📱 配套工具：CardPick（`@niubima948-ctrl`）
 
 - **开源仓库**：[niubima948-ctrl/CardPick](https://github.com/niubima948-ctrl/CardPick)（PolyForm Noncommercial 1.0.0，严格非商用，保留本项目署名）
 - **简介**：面向 Sony α7C 等微单摄影师的原生 Android 读卡选片与 SD 卡插件管理工具，支持手机直连读卡器高速选片导入与 `AspectCrop` 无损裁切图预览，并支持 α7C 开源插件的一键校验更新（纯 SHA-256 版本比对、备份回滚、SMOD/ZVC/SOUNDS 格式与硬上限校验）、手机素材库批量导入与在线滤镜包管理。
@@ -213,7 +228,7 @@
 
 ## 🙏 致谢与合规声明
 
-本项目得以持续推进，离不开 Sony BIONZ X 开源社区各位先驱与协作者的研究成果与贡献——特别感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`！谨向 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中列出的全部上游开源仓库（`ivica00/bionz-x-research`、`harrisonzhenghanyu-web/a7c-look-picker`、`dino2048/ZV-E10-Custom-LUT`、`dino2048/zv-e10-toolkit`、`ma1co/Sony-PMCA-RE`、`nolan2628/ZVE10-Plugin`、`PCIEARIA/A6400-Extra-Menu`、`AlphaPrism-dev/prism-mods`、`751K/sony-look-bridge`、`abpy/FujifilmCameraProfiles` 等）致以诚挚谢意。
+本项目得以持续推进，离不开 Sony BIONZ X 开源社区各位先驱与协作者的研究成果与贡献——特别感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**！谨向 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中列出的全部上游开源仓库（`ivica00/bionz-x-research`、`harrisonzhenghanyu-web/a7c-look-picker`、`dino2048/ZV-E10-Custom-LUT`、`dino2048/zv-e10-toolkit`、`ma1co/Sony-PMCA-RE`、`nolan2628/ZVE10-Plugin`、`PCIEARIA/A6400-Extra-Menu`、`AlphaPrism-dev/prism-mods`、`751K/sony-look-bridge`、`abpy/FujifilmCameraProfiles` 等）致以诚挚谢意。
 
 - **严格非商业用途**：依据 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)，本项目代码、文档与预编译分发包永久免费用于个人摄影师研究与非商业交流，**严禁任何收费代装、淘宝/闲鱼/付费群倒卖、软硬件捆绑或去署名再分发**。
 - **风险提示**：Sony / α7C / ILCE-7C 为 Sony Corporation 注册商标，本项目与索尼公司无关。请务必严格核对固件版本 `Ver. 2.00` 并遵循安全指引。

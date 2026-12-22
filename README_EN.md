@@ -5,8 +5,9 @@
 > **Official Repository**: **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **License**: **PolyForm Noncommercial License 1.0.0** (**Strictly noncommercial; mandatory attribution required — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)**)
 > **Supported Body & Firmware**: **Sony α7C Mark I (`ILCE-7C`) + Stock Firmware `Ver. 2.00` ONLY** (`/version.txt == 39119_05.2021111501`)
->
-> **Does your camera show `Ver. 2.03`?** See the [independently maintained FW 2.03 port (Chinese UI)](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter/releases/tag/v1.0). Use the installer, boot files and SD card plugins for the same firmware version. Do not mix them with this repository’s FW 2.00 files.
+
+> [!NOTE]
+> **Running firmware `Ver. 2.03`?** Releases in this repository target **`Ver. 2.00` ONLY**. For `Ver. 2.03`, see the [Community Firmware Port](#community-fw203) section below (independently maintained; **never mix files between `Ver. 2.00` and `Ver. 2.03`**).
 
 ---
 
@@ -23,7 +24,7 @@ This is an open-source, SD-card auto-loading plugin suite built exclusively for 
 - 🌍 **First Full English `.mod` Edition (1:1 Parity)**: All 6 core stable plugins and optional `OpenGate32.mod` now ship in pure ASCII English builds (`sd-boot-en.zip` / `all-mods-en.zip` / `DEPLOY_FOR_AGENT_EN.md`);
 - 🎬 **Optional Advanced Mod: 4K 24p 3:2 Open Gate (`OpenGate32.mod`, contributed by `@jbera123`)**: Packaged separately in **`a7c-open-plugin-v1.0-optional-mods.zip`** with mandatory usage guide `README_OpenGate32.md`.
 
-> **🏆 Special Thanks**: Huge gratitude to **`jerry` ([@jbera123](https://github.com/jbera123))** for the upgraded MIT `zvc_fl4.ko` (Issue #2 fix & zero-stack HDR gamma) and `OpenGate32.mod`, **[@niubima948-ctrl](https://github.com/niubima948-ctrl)** for the companion Android app **[CardPick](https://github.com/niubima948-ctrl/CardPick)**, **[@reproducepark](https://github.com/reproducepark)** for `SoftSkinMenu.mod` (PR #5), and all community testers and contributors!
+> **🏆 Special Thanks**: Huge gratitude to **`jerry` ([@jbera123](https://github.com/jbera123))** for the upgraded MIT `zvc_fl4.ko` (Issue #2 fix & zero-stack HDR gamma) and `OpenGate32.mod`, **[@niubima948-ctrl](https://github.com/niubima948-ctrl)** for the companion Android app **[CardPick](https://github.com/niubima948-ctrl/CardPick)**, **[@reproducepark](https://github.com/reproducepark)** for `SoftSkinMenu.mod` (PR #5), **[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** for independently maintaining the **[FW `2.03` community port](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**, and all community testers and contributors!
 
 > **Safety Boundary**: Zero firmware-partition writes; drop an empty `A7C_OFF` file in the SD root to bypass temporarily, or run `--mode uninstall` over USB to remove completely.
 
@@ -162,7 +163,21 @@ Both optional mods ship together inside **`a7c-open-plugin-v1.0-optional-mods.zi
 
 ---
 
-## 📱 Community Companion App: CardPick
+## 🌐 Community Ecosystem & Firmware Ports
+
+> The projects below are independently maintained by community developers under **PolyForm Noncommercial 1.0.0** (strictly noncommercial with attribution preserved). Please open support questions or bug reports directly in their respective repositories.
+
+<a id="community-fw203"></a>
+
+### 🔧 Firmware Port: Sony α7C FW `2.03` Community Adapter (`@yyffqq261020-yu`)
+
+- **Repository**: [yyffqq261020-yu/sony-a7c-fw203-adapter](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter) (PolyForm Noncommercial 1.0.0 — strictly noncommercial, retains project attribution)
+- **Scope**: **Sony α7C Mark I (`ILCE-7C`) + Stock Firmware `Ver. 2.03` ONLY** (currently focused on Chinese-UI builds; check the repository's latest release for included modules and validation status).
+- **Important Safety Notes**:
+  - **Never mix firmware versions**: Installers, camera boot files (`/setting/a7c_boot/`), and SD card `.mod` plugins are **not interchangeable** between `Ver. 2.00` and `Ver. 2.03`.
+  - **Verification boundary**: This main repository currently focuses on `Ver. 2.00` feature development and **has not hardware-verified the `Ver. 2.03` port**. Before installing or upgrading, read the port's release validation notes and `KNOWN_ISSUES.md`, and verify the SHA-256 checksums.
+
+### 📱 Companion App: CardPick (`@niubima948-ctrl`)
 
 - **Repository**: [niubima948-ctrl/CardPick](https://github.com/niubima948-ctrl/CardPick) (PolyForm Noncommercial 1.0.0 — strictly noncommercial, retains project attribution)
 - **Overview**: Native Android card-reader culling & SD card plugin manager designed for Sony α7C photographers — supports high-speed card-reader photo import, `AspectCrop` lossless crop preview, `LookPicker` `LOOK_LOG.TSV` integration, one-click SHA-256 verified α7C plugin updates with backup/rollback & SMOD/ZVC/SOUNDS guardrails, and mobile LUT pack management.
@@ -208,7 +223,7 @@ Both optional mods ship together inside **`a7c-open-plugin-v1.0-optional-mods.zi
 
 ## 🙏 Acknowledgements & Legal Notice
 
-Built with deep gratitude to the Sony BIONZ X open-source camera research community — special thanks to **`jerry` ([@jbera123](https://github.com/jbera123))** for `zvc_fl4.ko` (Issue #2 fix) & `OpenGate32.mod`, **[@niubima948-ctrl](https://github.com/niubima948-ctrl)** for **[CardPick](https://github.com/niubima948-ctrl/CardPick)**, and **[@reproducepark](https://github.com/reproducepark)** for `SoftSkinMenu.mod`! (`ivica00/bionz-x-research`, `harrisonzhenghanyu-web/a7c-look-picker`, `dino2048/ZV-E10-Custom-LUT`, `dino2048/zv-e10-toolkit`, `ma1co/Sony-PMCA-RE`, `nolan2628/ZVE10-Plugin`, `PCIEARIA/A6400-Extra-Menu`, `AlphaPrism-dev/prism-mods`, `751K/sony-look-bridge`, and `abpy/FujifilmCameraProfiles` — full notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+Built with deep gratitude to the Sony BIONZ X open-source camera research community — special thanks to **`jerry` ([@jbera123](https://github.com/jbera123))** for `zvc_fl4.ko` (Issue #2 fix) & `OpenGate32.mod`, **[@niubima948-ctrl](https://github.com/niubima948-ctrl)** for **[CardPick](https://github.com/niubima948-ctrl/CardPick)**, **[@reproducepark](https://github.com/reproducepark)** for `SoftSkinMenu.mod`, and **[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** for maintaining the **[FW `2.03` community port](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**! (`ivica00/bionz-x-research`, `harrisonzhenghanyu-web/a7c-look-picker`, `dino2048/ZV-E10-Custom-LUT`, `dino2048/zv-e10-toolkit`, `ma1co/Sony-PMCA-RE`, `nolan2628/ZVE10-Plugin`, `PCIEARIA/A6400-Extra-Menu`, `AlphaPrism-dev/prism-mods`, `751K/sony-look-bridge`, and `abpy/FujifilmCameraProfiles` — full notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
 
 - **Strictly Noncommercial**: Released free for personal photography & research under [`LICENSE`](LICENSE) (PolyForm Noncommercial 1.0.0) and [`NOTICE`](NOTICE). Commercial resale, paid installation, hardware/software bundling, or stripping attribution is strictly prohibited.
 - **Disclaimer**: Sony / α7C / ILCE-7C are trademarks of Sony Corporation. This independent community project is not affiliated with Sony. Always verify FW `2.00` before installing.
