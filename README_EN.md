@@ -5,6 +5,8 @@
 > **Official Repository**: **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **License**: **PolyForm Noncommercial License 1.0.0** (**Strictly noncommercial; mandatory attribution required — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)**)
 > **Supported Body & Firmware**: **Sony α7C Mark I (`ILCE-7C`) + Stock Firmware `Ver. 2.00` ONLY** (`/version.txt == 39119_05.2021111501`)
+>
+> **Does your camera show `Ver. 2.03`?** See the [independently maintained FW 2.03 port (Chinese UI)](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter/releases/tag/v1.0). Use the installer, boot files and SD card plugins for the same firmware version. Do not mix them with this repository’s FW 2.00 files.
 
 ---
 
