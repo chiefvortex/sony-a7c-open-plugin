@@ -5,6 +5,8 @@
 > **官方发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **许可证**：**PolyForm Noncommercial License 1.0.0**（**严格禁止任何商业用途；引用或二次分发须保留本仓库署名，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)**）
 > **支持机身与固件**：**仅限 Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `Ver. 2.00`**（`/version.txt == 39119_05.2021111501`）
+>
+> **机身显示 `Ver. 2.03`？** 请参阅[社区独立维护的 FW 2.03 中文适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter/releases/tag/v1.0)。安装器、机身底座和 SD 卡插件须与固件版本对应，请勿与本仓库的 FW 2.00 文件混用。
 
 ---
 
