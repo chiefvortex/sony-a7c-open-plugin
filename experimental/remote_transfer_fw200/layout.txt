@@ -1,0 +1,4 @@
+# RLC1 reference literals only. Actual bases come from the loader.
+105a0000-105a1000 r-xp 00000000 00:00 0 /lib/libdl-2.11.2.so
+116d0000-116d1000 r-xp 00000000 00:00 0 /usr/lib/viewUnified2.so
+12db0000-12db1000 r-xp 00000000 00:00 0 /usr/lib/libInfraFsys.so

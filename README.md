@@ -43,7 +43,7 @@
 > [!IMPORTANT]
 > **🔥 `v1.0.1` 小更新速览**：本版将 **PR #13**（`@reproducepark` 贡献的润色英文文案与离线英文版 `a7c_sound_studio_en.html`）正式整合进官方源码编译与发布包。**机身 6 件套底座与中文版 `.mod` 字节完全未变**——**中文 `v1.0` 用户无需更新**；**英文 `v1.0` 用户免连 USB，仅下载 `all-mods-en.zip` 覆盖 `SD:/mods/` 并拔电池 30 秒冷启即可**；`v0.3.x–v0.5.1` 老用户请下 `sd-boot.zip` / `sd-boot-en.zip` 原地覆写重装。
 
-### 📋 全量 `.mod` 插件文件名与功能对照表（6 默认核心 + 2 可选）
+### 📋 全量 `.mod` 插件文件名与功能对照表（6 默认核心 + 2 可选包插件 + 1 独立实验插件）
 
 > 不确定 SD 卡 `mods/` 里每个 `.mod` 文件对应什么功能，或从旧版（`v0.2.x` / `v0.3.x` / `v0.4.0` / `v0.5.x`）升级不知如何取舍时，请直接对照下表：
 
@@ -57,6 +57,7 @@
 | `RearLcd60fps.mod` | **`v2.2`** · `背屏 60fps` / `Rear LCD 60fps` (`944 B`) | **背屏 60fps**（解锁待机背屏真 59.94 fps NTSC / 50.00 fps PAL，高/标画质与电池/USB 全场景即时生效，零 `Backup.bin` 写入） | 默认预装（**`v1.0` 新增**） |
 | `OpenGate32.mod` | **MIT** · `OpenGate 3:2` (`6.9 KiB`) | **OpenGate 3:2**（`@jbera123` 贡献；4K 24p NTSC 4000 行全高读出 + 3:2 预览 + SAR 27:32 + `tkhd` 3840×2560，纯 RAM） | **可选进阶**（`optional-mods.zip`，附 `README_OpenGate32.md`） |
 | `SoftSkinMenu.mod` | 社区 PR #5 · `Soft Skin Menu` (`288 B`) | 解锁相机设置 1 第 `14/14` 页原厂「柔肤效果」菜单（仅对静态拍照 JPEG 生效，移除前须先设回「关」） | **可选实验**（`optional-mods.zip`，不默认打入） |
+| [`NativeT.mod`](experimental/remote_transfer_fw200/README.md) | 社区实验版（`16,864 B`） | 通过 USB 在同一会话中遥控相机并读取 SD 卡文件，需配套软件支持 Remote Transfer | **单独下载**，初始为关 |
 
 ### 0. `v1.0` 稳定性大扫除与阶段 3 插件核心能力
 - **新增 `RearLcd60fps.mod`（`背屏 60fps`，v2.2）—— 真 60 fps 丝滑背屏取景**：
@@ -167,6 +168,12 @@
   - **机制与实拍边界**：纯内存修改索尼隐藏的菜单项计数（相机设置 1 第 `14/14` 页），显示原厂「柔肤效果」入口；**仅影响静态照片 JPEG（实时取景与录像预览均未观察到效果）**；
   - **⚠️ 两条必看使用注意**：① 首次在 `Mods` 页开启 `Soft Skin Menu` 后，请**按 `MENU` 退回取景再重开一次 `MENU`**，第 `14/14` 页第 4 项才会正常显示；② 柔肤等级由索尼写入机身持久设置（关闭或删除插件只会隐藏菜单、**不会**自动关闭柔肤），**移除或禁用本插件前务必先在原厂菜单里把柔肤效果设回「关」**。
 
+## 独立实验插件（不含在发行压缩包中）
+
+- **[Remote T (USB)](experimental/remote_transfer_fw200/README.md)** 适用于 α7C 一代 FW `2.00`。支持在同一 USB 会话中遥控相机并读取 SD 卡文件。电脑端应用需通过 Sony Camera Remote SDK 指定 `CrSdkControlMode_RemoteTransfer`。
+  - 请先备份存储卡。仅将 [`NativeT.mod`](experimental/remote_transfer_fw200/NativeT.mod) 复制到 `SD:/mods/`。首次加载默认为**关**，切换时会将选择写回该文件。切换前请断开 USB。请等存储卡指示灯熄灭后再关机。
+  - 每次冷启动后，请先打开并关闭一次 **MENU**，再接入 USB。试用前请阅读[安装、限制与移除说明](experimental/remote_transfer_fw200/README.md#setup-and-removal)。
+
 ---
 
 ## 🌐 社区生态与固件移植
@@ -209,6 +216,7 @@
 │   └── assets/                            # 3 张实拍新老对比图（已剥离全部 EXIF/ICC）
 ├── experimental/
 │   ├── open_gate_fw200/                   # 🧩 可选进阶插件：OpenGate32.mod（中/英版 + 双语使用注意事项）
+│   ├── remote_transfer_fw200/             # 可选 USB 遥控与传输插件、源码及离线测试
 │   └── soft_skin_menu_fw200/              # 🧩 可选社区实验插件：柔肤菜单源码、说明与 .mod
 └── release/
     ├── v0.3-sd-boot/                      # ⭐ 主力推荐：v1.0.1 SD 卡脱机自启 + 核心 6 插件（中/英双版）

@@ -43,7 +43,7 @@ This is an open-source, SD-card auto-loading plugin suite built exclusively for 
 > [!IMPORTANT]
 > **🔥 Quick `v1.0.1` Upgrade Highlights**: **`v1.0.1` promotes PR #13 (`@reproducepark`'s polished English labels & offline English `a7c_sound_studio_en.html`) straight into the official source builds!** The 6-file boot shell (`71.7 KiB`) and all 6 Chinese `.mod`s are unchanged — **Chinese `v1.0` users need no update; English `v1.0` users only need `all-mods-en.zip` (SD-only refresh + 30s battery pull, no USB)!** Existing `v0.3.x–v0.5.1` users should grab `sd-boot-en.zip` / `sd-boot.zip` for a full in-place reinstall.
 
-### 📋 Complete `.mod` Filename & Feature Reference (6 Core Default + 2 Optional)
+### 📋 Complete `.mod` Filename & Feature Reference (6 Core + 2 Optional Pack Mods + 1 Standalone Experiment)
 
 > Quick lookup for every `.mod` file in `SD:/mods/` (and optional community mods) when upgrading from earlier releases (`v0.2.x` / `v0.3.x` / `v0.4.0` / `v0.5.x`):
 
@@ -57,6 +57,7 @@ This is an open-source, SD-card auto-loading plugin suite built exclusively for 
 | `RearLcd60fps.mod` | **`v2.2`** · `Rear LCD 60fps` / `背屏 60fps` (`944 B`) | **60 fps Rear LCD Live-View** (true 59.94 fps NTSC / 50.00 fps PAL standby across High/Standard & Battery/USB, instant toggle, zero `Backup.bin` writes) | Bundled (**New in `v1.0`**) |
 | `OpenGate32.mod` | **MIT** · `OpenGate 3:2` (`6.9 KiB`) | **OpenGate 3:2** (`@jbera123`; 4K 24p NTSC 4000-line readout + 3:2 preview + SAR 27:32 + `tkhd` 3840×2560, pure RAM) | **Optional** (`optional-mods.zip`, w/ `README_OpenGate32.md`) |
 | `SoftSkinMenu.mod` | PR #5 · `Soft Skin Menu` (`288 B`) | Unlocks hidden stock Soft Skin Effect menu at Camera Settings 1 (14/14) for still JPEGs (set back to Off before removing) | **Optional** (`optional-mods.zip`, not bundled by default) |
+| [`NativeT.mod`](experimental/remote_transfer_fw200/README.md) | Community experiment (`16,864 B`) | Read SD files while controlling the camera over USB with a Remote Transfer capable app | **Standalone**, starts OFF |
 
 ### 0. `v1.0` Full-Stack Stability Overhaul & Stage 3 Plugins
 - **New `RearLcd60fps.mod` (`背屏 60fps`, v2.2) — True 60 fps Standby Rear LCD Live-View**:
@@ -162,6 +163,12 @@ Both optional mods ship together inside **`a7c-open-plugin-v1.0.1-optional-mods.
   - **Mechanism & scope**: Exposes Sony's existing hidden **Soft Skin Effect** item at Camera Settings 1 → Shooting Assist (14/14) in RAM; **affects captured still JPEGs only (no effect observed in live view or movie preview)**.
   - **⚠️ Two important notes**: (1) After enabling `Soft Skin Menu` in `Mods`, **press `MENU` to exit and press `MENU` again to reopen** so page 14/14 initializes row 4 cleanly; (2) Soft Skin settings are stored by Sony in camera settings (disabling/deleting the mod only hides the menu row and does **not** reset Soft Skin to Off), so **always set Soft Skin Effect back to `Off` in the menu before removing this mod**.
 
+## Standalone experiment (outside the release ZIPs)
+
+- **[Remote T (USB)](experimental/remote_transfer_fw200/README.md)** for the original α7C FW `2.00` lets a compatible Sony Camera Remote SDK app read card files and control the camera in one USB session. The app must request `CrSdkControlMode_RemoteTransfer`.
+  - Back up the card first. Copy only [`NativeT.mod`](experimental/remote_transfer_fw200/NativeT.mod) to `SD:/mods/`. It starts **OFF** and saves changes to its own file. Disconnect USB before toggling. Wait for card activity to finish before powering down.
+  - After a cold start, open and close **MENU** once before connecting USB. See the [setup, limits and removal steps](experimental/remote_transfer_fw200/README.md#setup-and-removal) before testing.
+
 ---
 
 ## 🌐 Community Ecosystem & Firmware Ports
@@ -204,6 +211,7 @@ Both optional mods ship together inside **`a7c-open-plugin-v1.0.1-optional-mods.
 │   └── assets/                            # EXIF-stripped real-camera comparison images
 ├── experimental/
 │   ├── open_gate_fw200/                   # Optional advanced mod: OpenGate32.mod (ZH/EN + bilingual README)
+│   ├── remote_transfer_fw200/             # Optional USB Remote Transfer mod, source and offline tests
 │   └── soft_skin_menu_fw200/              # Optional community mod: Soft Skin Menu source, docs & .mod
 └── release/
     ├── v0.3-sd-boot/                      # Recommended: v1.0.1 SD-Boot + 6 Core Plugins (ZH & EN)
