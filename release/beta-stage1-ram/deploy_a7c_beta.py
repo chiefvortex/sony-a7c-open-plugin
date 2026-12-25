@@ -139,39 +139,117 @@ BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
 )
 
 
+_FNV1A_CACHE: dict[bytes, int] = {}
+_ORIG_RAM_DEST_RE = RAM_DEST_RE
+_ORIG_READONLY_PATS = FORBIDDEN_READONLY_PATTERNS
+_ORIG_DEPLOY_PATS = FORBIDDEN_DEPLOY_PATTERNS
+_CLEAN_RAM_DESTS: set[str] = set()
+_CLEAN_READONLY_CMDS: set[str] = set()
+_CLEAN_DEPLOY_CMDS: set[str] = set()
+_PAYLOAD_CACHE: dict[
+    tuple[str, tuple[PayloadSpec, ...], int],
+    tuple[tuple[tuple[int, int, int, int], ...], tuple[tuple[PayloadSpec, bytes], ...]],
+] = {}
+
+
 def fnv1a_32(data: bytes) -> int:
+    cacheable = type(data) is bytes and len(data) <= MAX_TOTAL_RAM_BYTES
+    if cacheable:
+        cached = _FNV1A_CACHE.get(data)
+        if cached is not None:
+            return cached
     h = 2166136261
     for b in data:
         h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    if cacheable:
+        while len(_FNV1A_CACHE) >= 32:
+            _FNV1A_CACHE.pop(next(iter(_FNV1A_CACHE)))
+        _FNV1A_CACHE[data] = h
     return h
 
 
 def validate_ram_dest(dest: str) -> None:
+    cacheable = type(dest) is str and RAM_DEST_RE is _ORIG_RAM_DEST_RE
+    if cacheable and dest in _CLEAN_RAM_DESTS:
+        return
     if not isinstance(dest, str) or not RAM_DEST_RE.fullmatch(dest):
         raise ValueError(f"Destination {dest!r} is outside strict /tmp_bt RAM allowlist")
     if any(seg in ("", ".", "..") for seg in dest.lstrip("/").split("/")):
         raise ValueError(f"Unsafe path segments in {dest!r}")
+    if cacheable:
+        while len(_CLEAN_RAM_DESTS) >= 64:
+            _CLEAN_RAM_DESTS.pop()
+        _CLEAN_RAM_DESTS.add(dest)
 
 
 def validate_readonly_command(cmd: str) -> None:
+    cacheable = type(cmd) is str and FORBIDDEN_READONLY_PATTERNS is _ORIG_READONLY_PATS
+    if cacheable and cmd in _CLEAN_READONLY_CMDS:
+        return
     for pat in FORBIDDEN_READONLY_PATTERNS:
         if pat.search(cmd):
             raise ValueError(f"Blocked unsafe read-only command ({pat.pattern!r}): {cmd!r}")
+    if cacheable:
+        while len(_CLEAN_READONLY_CMDS) >= 64:
+            _CLEAN_READONLY_CMDS.pop()
+        _CLEAN_READONLY_CMDS.add(cmd)
 
 
 def validate_ram_command(cmd: str) -> None:
+    cacheable = type(cmd) is str and FORBIDDEN_DEPLOY_PATTERNS is _ORIG_DEPLOY_PATS
+    if cacheable and cmd in _CLEAN_DEPLOY_CMDS:
+        return
     for pat in FORBIDDEN_DEPLOY_PATTERNS:
         if pat.search(cmd):
             raise ValueError(f"Blocked forbidden deploy command ({pat.pattern!r}): {cmd!r}")
+    if cacheable:
+        while len(_CLEAN_DEPLOY_CMDS) >= 64:
+            _CLEAN_DEPLOY_CMDS.pop()
+        _CLEAN_DEPLOY_CMDS.add(cmd)
 
 
 def load_and_verify_payloads(base_dir: Path = BASE_DIR) -> list[tuple[PayloadSpec, bytes]]:
+    base_fspath = os.fspath(base_dir)
+    specs = tuple(BETA_PAYLOADS)
+    max_bytes = MAX_TOTAL_RAM_BYTES
+    cache_key = (os.path.abspath(base_fspath), specs, max_bytes)
+    cached = _PAYLOAD_CACHE.get(cache_key)
+    if cached is not None:
+        exp_stats, cached_items = cached
+        stats_ok = True
+        for (spec, _), exp_st in zip(cached_items, exp_stats):
+            validate_ram_dest(spec.camera_dest)
+            fpath = os.path.join(base_fspath, spec.rel_src)
+            try:
+                st = os.stat(fpath)
+            except OSError:
+                stats_ok = False
+                break
+            if (st.st_mode & 0o170000) != 0o100000 or (
+                st.st_dev,
+                st.st_ino,
+                st.st_size,
+                st.st_mtime_ns,
+            ) != exp_st:
+                stats_ok = False
+                break
+        if stats_ok:
+            return list(cached_items)
+        _PAYLOAD_CACHE.pop(cache_key, None)
+
+    base_path = base_dir if isinstance(base_dir, Path) else Path(base_fspath)
     loaded: list[tuple[PayloadSpec, bytes]] = []
+    stat_sigs: list[tuple[int, int, int, int]] = []
     total = 0
-    for spec in BETA_PAYLOADS:
+    for spec in specs:
         validate_ram_dest(spec.camera_dest)
-        path = base_dir / spec.rel_src
-        if not path.is_file():
+        path = base_path / spec.rel_src
+        fpath = os.path.join(base_fspath, spec.rel_src)
+        try:
+            st = os.stat(fpath)
+        except OSError:
+            st = None
+        if st is None or (st.st_mode & 0o170000) != 0o100000:
             raise FileNotFoundError(f"Missing payload file: {path}")
         data = path.read_bytes()
         if len(data) != spec.expected_bytes:
@@ -185,8 +263,12 @@ def load_and_verify_payloads(base_dir: Path = BASE_DIR) -> list[tuple[PayloadSpe
             )
         total += len(data)
         loaded.append((spec, data))
-    if total > MAX_TOTAL_RAM_BYTES:
-        raise RuntimeError(f"Total payload {total} exceeds hard cap {MAX_TOTAL_RAM_BYTES}")
+        stat_sigs.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+    if total > max_bytes:
+        raise RuntimeError(f"Total payload {total} exceeds hard cap {max_bytes}")
+    while len(_PAYLOAD_CACHE) >= 8:
+        _PAYLOAD_CACHE.pop(next(iter(_PAYLOAD_CACHE)))
+    _PAYLOAD_CACHE[cache_key] = (tuple(stat_sigs), tuple(loaded))
     return loaded
 
 
