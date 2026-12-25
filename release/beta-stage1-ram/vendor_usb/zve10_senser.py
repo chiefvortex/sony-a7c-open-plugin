@@ -50,20 +50,37 @@ class LengthDelimitedSenserDevice(StockSenserDevice):
 
     def _read_nonempty(self, length):
         """Return between 1 and ``length`` bytes, ignoring empty transfers."""
-        while True:
-            data = self.driver.read(length)
+        read = self.driver.read
+        data = read(length)
+        if data:
+            return data
+        for _ in range(63):
+            data = read(length)
             if data:
                 return data
+        raise RuntimeError("Unexpected empty USB read on Senser endpoint")
 
     def _read_all(self, length):
-        parts, done = [], 0
+        buf, done = bytearray(length), 0
+        read_nonempty = self._read_nonempty
         while done < length:
-            data = self._read_nonempty(length - done)
+            data = read_nonempty(length - done)
             if len(data) > length - done:
                 raise RuntimeError("Senser reply exceeds the requested length")
-            parts.append(data)
+            buf[done:done + len(data)] = data
             done += len(data)
-        return b"".join(parts)
+        return bytes(buf)
+
+    def _read_into(self, out, length):
+        done = 0
+        read_nonempty = self._read_nonempty
+        write = out.write
+        while done < length:
+            data = read_nonempty(length - done)
+            if len(data) > length - done:
+                raise RuntimeError("Senser reply exceeds the requested length")
+            write(data)
+            done += len(data)
 
     def sendSenserPacket(self, pFunc, data, oData=None):
         if self._failed:
@@ -87,23 +104,27 @@ class LengthDelimitedSenserDevice(StockSenserDevice):
         # bytes there, so the header arrives alone.
         min_size = 0 if self.driver.getId()[1] == 0x0336 else self.SenserMinSize
         while True:
-            padding = max(min_size - self.SenserPacketHeader.size, 0)
-            want = self.SenserPacketHeader.size + padding
+            header_size = self.SenserPacketHeader.size
+            want = max(header_size, min_size)
             head = self._read_nonempty(want)
-            if len(head) < want:
-                raise RuntimeError("Short Senser header: %d of %d bytes" % (len(head), want))
-            reply = self.SenserPacketHeader.unpack(head)
+            if len(head) < header_size:
+                raise RuntimeError("Short Senser header: %d of %d bytes" % (len(head), header_size))
+            if len(head) > want:
+                raise RuntimeError("Senser reply exceeds the requested length")
+            reply = self.SenserPacketHeader.unpack(head[:header_size])
             if reply.sequence != self._sequence or reply.pFunc != pFunc:
                 raise RuntimeError(
                     "Wrong Senser reply: expected sequence %d/function %#x, "
                     "got %d/%#x" % (self._sequence, pFunc, reply.sequence, reply.pFunc))
-            out.write(head[self.SenserPacketHeader.size:])
-            done = padding
             data_len = min(reply.size, self.SenserMaxSize)
-            chunk = self.SenserChunkSize - min_size
+            head_payload = head[header_size:]
+            if head_payload and data_len:
+                out.write(head_payload[:data_len])
+            done = min(len(head_payload), data_len)
+            chunk = self.SenserChunkSize - min(len(head), min_size)
             while done < data_len:
                 take = min(data_len - done, chunk)
-                out.write(self._read_all(take))
+                self._read_into(out, take)
                 done += take
                 chunk = self.SenserChunkSize
             if reply.size <= self.SenserMaxSize:

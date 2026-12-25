@@ -89,17 +89,27 @@ class _BaseSonyMscExtCmdDevice(MscDevice):
  def sendSonyExtCommand(self, cmd, data, bufferSize):
   command = dump8(self.MSC_OC_ExtCmd) + dump32le(cmd) + 7*b'\0'
 
+  delay = 0.001
   response = self.MSC_SENSE_DeviceBusy
   while response == self.MSC_SENSE_DeviceBusy:
    response = self.driver.sendWriteCommand(command, data)
+   if response == self.MSC_SENSE_DeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
 
   if bufferSize == 0:
    return b''
 
+  delay = 0.001
   response = self.MSC_SENSE_DeviceBusy
   while response == self.MSC_SENSE_DeviceBusy:
    response, data = self.driver.sendReadCommand(command, bufferSize)
+   if response == self.MSC_SENSE_DeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
   return data
 
@@ -125,16 +135,26 @@ class SonyMtpExtCmdDevice(MtpDevice, SonyExtCmdDevice):
 
  def sendSonyExtCommand(self, cmd, data, bufferSize):
   response = self.PTP_RC_DeviceBusy
+  delay = 0.001
   while response == self.PTP_RC_DeviceBusy:
    response = self.driver.sendWriteCommand(self.PTP_OC_SonyDiExtCmd_write, [cmd], data)
+   if response == self.PTP_RC_DeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
 
   if bufferSize == 0:
    return b''
 
+  delay = 0.001
   response = self.PTP_RC_DeviceBusy
   while response == self.PTP_RC_DeviceBusy:
    response, data = self.driver.sendReadCommand(self.PTP_OC_SonyDiExtCmd_read, [cmd])
+   if response == self.PTP_RC_DeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
   return data
 
@@ -321,9 +341,12 @@ class SonyExtCmdCamera(object):
   """Writes an assistme.dat file to the camera"""
   sequence = 0
   remaining = 0x43800
+  chunkSize = 0x10000 - self.ExtCmdHeader.size - self.DataTransferHeader.size
   while remaining > 0:
    sequence += 1
-   data = file.read(0x10000 - self.ExtCmdHeader.size - self.DataTransferHeader.size)
+   data = file.read(min(remaining, chunkSize))
+   if not data:
+    raise GenericUsbException('Unexpected EOF while reading GPS assist data')
    remaining -= len(data)
    response = self._sendCommand(self.SONY_CMD_GpsAssist_WriteGps, self.DataTransferHeader.pack(
     sequence = sequence,
@@ -495,15 +518,29 @@ class SonyUpdaterCamera(object):
  def __init__(self, dev):
   self.dev = dev
 
- def _sendCommand(self, command, data=b'', bufferSize=BUFFER_SIZE):
-  commandHeader = self.PacketHeader.pack(
-   bodySize = len(data),
-   protocolVersion = self.protocolVersion,
-   commandId = command,
-   responseId = 0,
-   sequenceNumber = 0,
-  )
-  response = self.dev.sendSonyExtCommand(self.SONY_CMD_Updater, commandHeader + data, bufferSize)
+ def _sendCommand(self, command, data=b'', bufferSize=BUFFER_SIZE, _prepacked=False):
+  headerSize = self.PacketHeader.size
+  if _prepacked:
+   payload = data
+  elif not data:
+   payload = self.PacketHeader.pack(
+    bodySize = 0,
+    protocolVersion = self.protocolVersion,
+    commandId = command,
+    responseId = 0,
+    sequenceNumber = 0,
+   )
+  else:
+   frameSize = headerSize + len(data)
+   payload = getattr(self, '_cmdFrame', None)
+   if payload is None or len(payload) < frameSize:
+    payload = bytearray(frameSize)
+    self._cmdFrame = payload
+   elif len(payload) > frameSize:
+    del payload[frameSize:]
+   struct.pack_into(self.PacketHeader.format, payload, 0, len(data), self.protocolVersion, command, 0, 0)
+   payload[headerSize:frameSize] = data
+  response = self.dev.sendSonyExtCommand(self.SONY_CMD_Updater, payload, bufferSize)
 
   if bufferSize == 0:
    return b''
@@ -512,19 +549,59 @@ class SonyUpdaterCamera(object):
    if responseHeader.responseId == self.ERR_SEQUENCE:
     raise SonyUpdaterSequenceError()
    raise Exception('Response error: 0x%x' % responseHeader.responseId)
-  return response[self.PacketHeader.size:self.PacketHeader.size+responseHeader.bodySize]
+  return response[headerSize:headerSize+responseHeader.bodySize]
 
  def _sendWriteCommands(self, command, file, size, complete=None):
+  headerSize = self.PacketHeader.size
+  paramSize = self.WriteParam.size
+  headerEnd = headerSize + paramSize
+  headerFmt = self.PacketHeader.format
+  paramFmt = self.WriteParam.format
+  readinto = getattr(file, 'readinto', None)
+  frame = getattr(self, '_writeFrame', None)
+  if frame is None:
+   frame = bytearray(headerEnd)
+   self._writeFrame = frame
   i = 0
   written = 0
   windowSize = 0
   completeCalled = False
+  busyDelay = 0.002
   while True:
    i += 1
-   data = file.read(min(windowSize, size-written))
-   written += len(data)
-   writeParam = self.WriteParam.pack(dataNumber=i, remainingSize=size-written)
-   windowSize, status = self._parseWriteResponse(self._sendCommand(command, writeParam + data))
+   take = min(windowSize, size - written)
+   if take < 0:
+    take = 0
+   frameSize = headerEnd + take
+   if len(frame) < frameSize:
+    frame = bytearray(frameSize)
+    self._writeFrame = frame
+   elif len(frame) > frameSize:
+    del frame[frameSize:]
+   if take:
+    read = 0
+    if readinto is not None:
+     with memoryview(frame) as mv:
+      while read < take:
+       with mv[headerEnd + read:frameSize] as dst:
+        n = readinto(dst)
+       if not n:
+        break
+       read += n
+    else:
+     while read < take:
+      chunk = file.read(take - read)
+      if not chunk:
+       break
+      end = headerEnd + read + len(chunk)
+      frame[headerEnd + read:end] = chunk
+      read += len(chunk)
+    if read < take:
+     raise GenericUsbException('Unexpected EOF while reading firmware data')
+    written += read
+   struct.pack_into(headerFmt, frame, 0, paramSize + take, self.protocolVersion, command, 0, 0)
+   struct.pack_into(paramFmt, frame, headerSize, i, size - written)
+   windowSize, status = self._parseWriteResponse(self._sendCommand(command, frame, _prepacked=True))
    if complete and written == size and not completeCalled:
     complete(self.dev)
     completeCalled = True
@@ -532,6 +609,12 @@ class SonyUpdaterCamera(object):
     break
    elif status != [self.STAT_BUSY]:
     raise Exception('Firmware update error: ' + ', '.join([self._statusToStr(s) for s in status if s != self.STAT_OK]))
+   if min(windowSize, size - written) <= 0:
+    import time
+    time.sleep(busyDelay)
+    busyDelay = min(busyDelay * 2, 0.025)
+   else:
+    busyDelay = 0.002
 
  def _parseWriteResponse(self, data):
   response = self.WriteResponse.unpack(data)
@@ -621,14 +704,24 @@ class SonyMtpAppInstallDevice(MtpDevice, SonyAppInstallDevice):
  def _write(self, data):
   info = self.InfoMsgHeader.pack(magic=self.InfoMsgHeaderMagic, dataSize=len(data))
 
+  delay = 0.001
   response = self.PTP_RC_SonyDeviceBusy
   while response == self.PTP_RC_SonyDeviceBusy:
    response = self.driver.sendWriteCommand(self.PTP_OC_SendProxyMessageInfo, [], info)
+   if response == self.PTP_RC_SonyDeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
 
+  delay = 0.001
   response = self.PTP_RC_SonyDeviceBusy
   while response == self.PTP_RC_SonyDeviceBusy:
    response = self.driver.sendWriteCommand(self.PTP_OC_SendProxyMessage, [], data)
+   if response == self.PTP_RC_SonyDeviceBusy:
+    import time
+    time.sleep(delay)
+    delay = min(delay * 2, 0.010)
   self._checkResponse(response)
 
  def _read(self):
