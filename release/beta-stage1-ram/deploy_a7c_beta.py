@@ -194,21 +194,63 @@ def configure_libusb(backend_mode: str = "libusb0") -> str:
     if backend_mode not in ("auto", "libusb0", "libusb1"):
         raise ValueError(f"Unsupported usb-backend: {backend_mode}")
 
-    libusb0_candidates = [
-        os.environ.get("LIBUSB0_PATH", ""),
-        r"C:\Windows\System32\libusb0.dll",
-        r"C:\Windows\SysWOW64\libusb0.dll",
-    ]
-    libusb0_path = next((c for c in libusb0_candidates if c and Path(c).is_file()), None)
+    orig_find = getattr(ctypes.util.find_library, "_a7c_orig", ctypes.util.find_library)
+    cfg_cache: dict = configure_libusb.__dict__.setdefault("_cfg_cache", {})
+    find_cache: dict = configure_libusb.__dict__.setdefault("_find_cache", {})
 
-    libusb1_path = os.environ.get("LIBUSB_PATH") or None
-    if libusb1_path and not Path(libusb1_path).is_file():
-        libusb1_path = None
+    env0 = os.environ.get("LIBUSB0_PATH", "")
+    env0_ok = bool(env0 and os.path.isfile(env0))
+    win0 = (
+        next(
+            (
+                c
+                for c in (r"C:\Windows\System32\libusb0.dll", r"C:\Windows\SysWOW64\libusb0.dll")
+                if os.path.isfile(c)
+            ),
+            None,
+        )
+        if os.name == "nt" and not env0_ok
+        else None
+    )
+    env1 = os.environ.get("LIBUSB_PATH") or ""
+    env1_ok = bool(env1 and os.path.isfile(env1))
+    env_sig = (
+        os.name,
+        os.environ.get("PATH", ""),
+        os.environ.get("DYLD_LIBRARY_PATH", ""),
+        os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", ""),
+        os.environ.get("DYLD_FRAMEWORK_PATH", ""),
+        os.environ.get("DYLD_FALLBACK_FRAMEWORK_PATH", ""),
+        os.environ.get("LD_LIBRARY_PATH", ""),
+    )
+    pkg_mod = sys.modules.get("libusb_package")
+    cfg_key = (
+        backend_mode,
+        orig_find,
+        env0 if env0_ok else "",
+        win0,
+        env1 if env1_ok else "",
+        env_sig,
+        pkg_mod,
+        getattr(pkg_mod, "find_library", None),
+    )
+    cached = cfg_cache.get(cfg_key)
+    if cached is not None and (not cached[2] or os.path.isfile(cached[2])):
+        selected, wrapper, _ = cached
+        if ctypes.util.find_library is not wrapper:
+            ctypes.util.find_library = wrapper
+        return selected
+
+    libusb0_path = env0 if env0_ok else win0
+    libusb1_path = env1 if env1_ok else None
+    pkg_watched: str | None = None
     if libusb1_path is None and backend_mode in ("libusb1", "auto"):
         try:
             import libusb_package
 
             libusb1_path = libusb_package.find_library("libusb-1.0")
+            if libusb1_path and os.path.isfile(libusb1_path):
+                pkg_watched = libusb1_path
         except ImportError:
             pass
 
@@ -230,23 +272,44 @@ def configure_libusb(backend_mode: str = "libusb0") -> str:
             chosen_lib1 = libusb1_path
             selected = f"auto->libusb1 ({chosen_lib1})"
 
-    if chosen_lib0 or chosen_lib1 or backend_mode in ("libusb0", "libusb1"):
-        original_find = ctypes.util.find_library
+    only_lib0 = backend_mode == "libusb0" or bool(chosen_lib0 and not chosen_lib1)
+    only_lib1 = backend_mode == "libusb1" or bool(chosen_lib1 and not chosen_lib0)
 
-        def _find_library(name: str):
-            base = name.removesuffix(".dll")
-            if (backend_mode == "libusb0" or (chosen_lib0 and not chosen_lib1)) and base in ("usb-1.0", "libusb-1.0"):
-                return None
-            if (backend_mode == "libusb1" or (chosen_lib1 and not chosen_lib0)) and base in ("usb-0.1", "libusb0"):
-                return None
-            if base in ("usb-0.1", "libusb0", "usb") and chosen_lib0:
-                return chosen_lib0
-            if base in ("usb-1.0", "libusb-1.0", "usb") and chosen_lib1:
-                return chosen_lib1
-            return original_find(name)
+    def _find_library(name: str):
+        low = name.lower()
+        base = low[:-4] if low.endswith(".dll") else low
+        if only_lib0 and base in ("usb-1.0", "libusb-1.0", "openusb"):
+            return None
+        if only_lib1 and base in ("usb-0.1", "libusb0", "openusb"):
+            return None
+        if base in ("usb-0.1", "libusb0", "usb") and chosen_lib0:
+            return chosen_lib0
+        if base in ("usb-1.0", "libusb-1.0", "usb") and chosen_lib1:
+            return chosen_lib1
+        fkey = (
+            orig_find,
+            name,
+            os.environ.get("PATH", ""),
+            os.environ.get("DYLD_LIBRARY_PATH", ""),
+            os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", ""),
+            os.environ.get("DYLD_FRAMEWORK_PATH", ""),
+            os.environ.get("DYLD_FALLBACK_FRAMEWORK_PATH", ""),
+            os.environ.get("LD_LIBRARY_PATH", ""),
+        )
+        fhit = find_cache.get(fkey)
+        if fhit is None or (fhit[1] and not os.path.isfile(fhit[0])):
+            res = orig_find(name)
+            find_cache[fkey] = (res, bool(isinstance(res, str) and res and os.path.isfile(res)))
+            return res
+        return fhit[0]
 
-        ctypes.util.find_library = _find_library
-
+    _find_library._a7c_orig = orig_find  # type: ignore[attr-defined]
+    ctypes.util.find_library = _find_library
+    entry = (selected, _find_library, pkg_watched)
+    cfg_cache[cfg_key] = entry
+    post_pkg = sys.modules.get("libusb_package")
+    if post_pkg is not pkg_mod:
+        cfg_cache[(*cfg_key[:6], post_pkg, getattr(post_pkg, "find_library", None))] = entry
     return selected
 
 

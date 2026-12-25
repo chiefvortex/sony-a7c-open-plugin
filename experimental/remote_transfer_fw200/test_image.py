@@ -35,9 +35,15 @@ def check_teardown(code, symbols):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
     cpu.mem_map(CODE, 0x5000)
     cpu.mem_write(CODE, bytes(code))
-    cpu.mem_map(CARD, 0x10000)
-    cpu.mem_map(remote, 0x880000)
-    cpu.mem_map(ptp, 0x50000)
+    for base, size in (
+        (CARD, 0x4000),
+        (CARD + 0xE000, 0x2000),
+        (remote + 0x676000, 0x2000),
+        (remote + 0x823000, 0x1000),
+        (remote + 0x851000, 0x1000),
+        (ptp + 0xB000, 0x1000),
+    ):
+        cpu.mem_map(base, size)
     cpu.mem_write(state, struct.pack("<I", 1))  # enabled
     bindings = struct.pack("<3I", 1, remote, ptp)
     cpu.mem_write(state + 64, bindings)  # library, remote, ptp
