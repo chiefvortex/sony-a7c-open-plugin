@@ -84,7 +84,7 @@ class BackupFile:
  def _calcChecksum(self):
   self.file.seek(0)
   data = self.file.read(self.size)
-  return sum(bytearray(data[:0x20] + data[0x24:]))
+  return sum(data) - sum(data[0x20:0x24])
 
  def updateChecksum(self):
   self._write32(0x20, self._calcChecksum())
@@ -181,9 +181,63 @@ class BackupFile:
   self._writePropertyTable(id, attr, self._readPropertyTable(id).ptr)
 
  def listProperties(self):
+  self.file.seek(0)
+  buf = self.file.read(self.size)
+  bufLen = len(buf)
+  subSize = SubsystemTableEntry.size
+  unpackSubsystem = SubsystemTableEntry._struct.unpack_from
+  entrySize = self.PropertyTableEntry.size
+  unpackProp = self.PropertyTableEntry._struct.unpack_from
+  oversizeHdrSize = OversizeProperty.size
+  unpackOversize = OversizeProperty._struct.unpack_from
+  varSizeHdrSize = VariableSizeProperty.size
+  unpackVarSize = VariableSizeProperty._struct.unpack_from
+  numTotalProps = self.header.numProperties
+  dataOffset = self.header.dataOffset
+  totalSize = self.size
+  subTableOff = self.subsystemTableOffset
+  propTableOff = self.propertyTableOffset
+
   for i in range(self.header.numSubsystems):
-   for j in range(self._readSubsystemTable(i).numProperties):
-    id = i << 16 | j
-    p = self._readPropertyTable(id)
-    if p.ptr != 0xffffffff:
-     yield id, self.getProperty(id)
+   subOff = subTableOff + i * subSize
+   if subOff + subSize > bufLen:
+    raise Exception('Invalid subsystem')
+   numProperties, subPtr = unpackSubsystem(buf, subOff)
+   if subPtr + numProperties > numTotalProps:
+    raise Exception('Invalid subsystem')
+   basePropOff = propTableOff + subPtr * entrySize
+   for j in range(numProperties):
+    propOff = basePropOff + j * entrySize
+    if propOff + entrySize > bufLen:
+     raise Exception('Invalid property')
+    attr, ptr = unpackProp(buf, propOff)
+    if ptr == 0xffffffff:
+     continue
+    size = ptr >> 24
+    maxSize = size
+    offset = ptr & 0xffffff
+    if offset < dataOffset:
+     raise Exception('Invalid offset')
+    if size == 0xff:
+     if offset + oversizeHdrSize > bufLen:
+      raise Exception('Invalid size')
+     (size,) = unpackOversize(buf, offset)
+     maxSize = size
+     offset += oversizeHdrSize
+    elif size == 0:
+     if offset + varSizeHdrSize > bufLen:
+      raise Exception('Invalid size')
+     size, maxSize = unpackVarSize(buf, offset)
+     offset += varSizeHdrSize
+    if size > maxSize or offset + maxSize > totalSize or offset + size > bufLen:
+     raise Exception('Invalid size')
+    data = buf[offset:offset + size]
+    resetData = None
+    if attr & 0x74:
+     resetOff = offset + maxSize
+     if resetOff + size <= bufLen:
+      resetData = buf[resetOff:resetOff + size]
+     else:
+      self.file.seek(resetOff)
+      resetData = self.file.read(size)
+    yield (i << 16) | j, BackupProperty(attr, data, resetData)

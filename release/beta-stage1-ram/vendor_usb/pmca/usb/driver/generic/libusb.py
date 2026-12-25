@@ -1,5 +1,6 @@
 """A wrapper to use libusb. Default on linux, on Windows you have to install a generic driver for your camera"""
 
+import array
 import usb.core
 import usb.util
 
@@ -54,6 +55,7 @@ class UsbBackend(BaseUsbBackend):
  def __init__(self, device):
   self.dev = device
   self.dev.default_timeout = 5000
+  self._readBufs = {}
 
  def __del__(self):
   usb.util.dispose_resources(self.dev)
@@ -75,8 +77,24 @@ class UsbBackend(BaseUsbBackend):
   self.dev.clear_halt(ep)
 
  def read(self, ep, length, timeout=None):
+  buf = self._readBufs.get(length)
+  if buf is None:
+   buf = array.array('B', b'\0') * length
+   if len(self._readBufs) >= 16:
+    self._readBufs.pop(next(iter(self._readBufs)))
+   self._readBufs[length] = buf
   try:
-   return self.dev.read(ep, length, timeout).tobytes()
+   try:
+    ret = self.dev.read(ep, buf, timeout)
+   except TypeError:
+    return self.dev.read(ep, length, timeout).tobytes()
+   if isinstance(ret, int):
+    if ret <= 0:
+     return b''
+    if ret >= length:
+     return buf.tobytes()
+    return memoryview(buf)[:ret].tobytes()
+   return ret if isinstance(ret, bytes) else ret.tobytes()
   except usb.core.USBError:
    raise GenericUsbException()
 

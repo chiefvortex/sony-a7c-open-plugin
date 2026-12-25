@@ -174,8 +174,6 @@ class TweakInterface:
     yield name, desc, tweak.enabled(), tweak.strValue()
 
  def apply(self):
-  if self.backupPatch:
-   patch = BackupPatchDataInterface(self.backend)
-   patch.setPatch(self.backupPatch.getPatch())
-   patch.setProtection(True)
-   patch.apply()
+  if self.backupPatch and self.backupPatch.getPatch():
+   self.backupPatch.setProtection(True)
+   self.backupPatch.apply()
