@@ -102,22 +102,56 @@ class _MtpDriver(BaseMtpDriver):
  def __init__(self, device):
   self.device = CreateObject(PortableDevice)
   self.device.Open(device, CreateObject(PortableDeviceValues))
+  self._cmdValues = CreateObject(PortableDeviceValues)
+  self._propCol = CreateObject(PortableDevicePropVariantCollection)
+  self._emptyPropCol = CreateObject(PortableDevicePropVariantCollection)
+  self._pv = PROPVARIANT(vt=VT_UI4)
+  self._pvPtr = cast(pointer(self._pv), POINTER(tag_inner_PROPVARIANT))
+  self._ctxKey = cast(WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, POINTER(tpka))
+  self._respKey = cast(WPD_PROPERTY_MTP_EXT_RESPONSE_CODE, POINTER(tpka))
+  self._cmdCache = {}
 
  def _initCommandValues(self, command, context=None):
-  params = CreateObject(PortableDeviceValues)
-  params.SetGuidValue(WPD_PROPERTY_COMMON_COMMAND_CATEGORY, command.contents.fmtid)
-  params.SetUnsignedIntegerValue(WPD_PROPERTY_COMMON_COMMAND_ID, command.contents.pid)
+  params = self._cmdValues
+  clear = getattr(params, 'Clear', None)
+  if clear is not None:
+   clear()
+  else:
+   params = CreateObject(PortableDeviceValues)
+   self._cmdValues = params
+  cmdKey = id(command)
+  cached = self._cmdCache.get(cmdKey)
+  if cached is not None and cached[0] is command:
+   _, fmtid, pid = cached
+  else:
+   contents = command.contents
+   fmtid = contents.fmtid
+   pid = contents.pid
+   if len(self._cmdCache) >= 64:
+    self._cmdCache.pop(next(iter(self._cmdCache)))
+   self._cmdCache[cmdKey] = (command, fmtid, pid)
+  params.SetGuidValue(WPD_PROPERTY_COMMON_COMMAND_CATEGORY, fmtid)
+  params.SetUnsignedIntegerValue(WPD_PROPERTY_COMMON_COMMAND_ID, pid)
   if context:
    params.SetStringValue(WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, context)
   return params
 
  def _initPropCollection(self, values):
-  params = CreateObject(PortableDevicePropVariantCollection)
+  if not values:
+   return self._emptyPropCol
+  params = self._propCol
+  clear = getattr(params, 'Clear', None)
+  if clear is not None:
+   clear()
+  else:
+   params = CreateObject(PortableDevicePropVariantCollection)
+   self._propCol = params
+  pv = self._pv
+  pvPtr = self._pvPtr
+  add = params.Add
   for value in values:
-   p = PROPVARIANT()
-   p.vt = VT_UI4
-   p.ulVal = value
-   params.Add(cast(pointer(p), POINTER(tag_inner_PROPVARIANT)))
+   pv.ulVal = value
+   add(pvPtr)
   return params
 
  def _initInitialCommand(self, command, code, args):
@@ -145,10 +179,10 @@ class _MtpDriver(BaseMtpDriver):
   return self._getResponse(result)
 
  def _getContext(self, result):
-  return result.GetStringValue(cast(WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, POINTER(tpka)))
+  return result.GetStringValue(self._ctxKey)
 
  def _getResponse(self, result):
-  return result.GetUnsignedIntegerValue(cast(WPD_PROPERTY_MTP_EXT_RESPONSE_CODE, POINTER(tpka)))
+  return result.GetUnsignedIntegerValue(self._respKey)
 
  def sendCommand(self, code, args):
   """Send a PTP/MTP command without data phase"""
