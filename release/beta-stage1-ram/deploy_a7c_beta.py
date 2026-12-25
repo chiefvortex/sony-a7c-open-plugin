@@ -466,8 +466,17 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
         try:
             camera.setTerminalEnable(True)
             enabled = True
-            time.sleep(0.8)
-            _drain_terminal(camera.dev, 0.7)
+            drain_start = time.monotonic()
+            drain_deadline = drain_start + 0.7
+            total_drained = 0
+            while (drain_now := time.monotonic()) < drain_deadline:
+                drained = _drain_terminal(camera.dev, min(0.02, drain_deadline - drain_now))
+                if drained:
+                    total_drained += len(drained)
+                    if total_drained > TERMINAL_OUTPUT_LIMIT:
+                        raise RuntimeError("Unexpected terminal output volume while draining")
+                elif total_drained > 0 or (time.monotonic() - drain_start) >= 0.12:
+                    break
 
             pre = _collect_live_preflight(camera.dev)
             record["preflight"] = pre
@@ -526,54 +535,151 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
 
             ins_zvc = exec_ram_shell(
                 camera.dev,
-                "insmod_zvc",
-                "(grep -q '^zvc_fl4 ' /proc/modules || insmod /tmp_bt/zvc_fl4.ko) 2>&1; "
-                "ins_rc=$?; echo INSMOD_RC=$ins_rc; grep '^zvc_fl4 ' /proc/modules || true",
+                "activate_batch",
+                (
+                    (act_nonce := str(time.monotonic_ns())),
+                    (
+                        ins_cmd := (
+                            "(grep -q '^zvc_fl4 ' /proc/modules || insmod /tmp_bt/zvc_fl4.ko) 2>&1; "
+                            "ins_rc=$?; echo INSMOD_RC=$ins_rc; grep '^zvc_fl4 ' /proc/modules || true"
+                        )
+                    ),
+                    (
+                        zvc_cmd := (
+                            "/tmp_bt/zvc_ctl load && /tmp_bt/zvc_ctl stat && dmesg | grep zvc_fl4 || true"
+                        )
+                    ),
+                    (chk_cmd := "/tmp_bt/mlv2_guard check /tmp_bt/mlv2.req"),
+                    (
+                        inst_cmd := (
+                            "/tmp_bt/mlv2_guard install /tmp_bt/mlv2.req > /tmp_bt/mlv2_install.log 2>&1; "
+                            "inst_rc=$?; busybox cat /tmp_bt/mlv2_install.log; echo INSTALL_RC=$inst_rc"
+                        )
+                    ),
+                    (pid_cmd := "pidof im.elf"),
+                    (
+                        batch_cmd := (
+                            f'echo "__A7CAB_{act_nonce}_insmod_zvc__"; '
+                            f"a7c_o=$({{ {ins_cmd}; }} 2>&1); a7c_r=$?; "
+                            'case "$a7c_o" in ?*) printf \'%s\\n\' "$a7c_o" ;; esac; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_insmod_zvc__:$a7c_r"; '
+                            'a7c_g=0; case "$a7c_o" in *INSMOD_RC=0*) case "$a7c_o" in *zvc_fl4*) a7c_g=1 ;; esac ;; esac; '
+                            'if [ "$a7c_g" = 1 ]; then a7c_g=0; '
+                            f'echo "__A7CAB_{act_nonce}_zvc_load__"; '
+                            f"a7c_o=$({{ {zvc_cmd}; }} 2>&1); a7c_r=$?; "
+                            'case "$a7c_o" in ?*) printf \'%s\\n\' "$a7c_o" ;; esac; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_zvc_load__:$a7c_r"; '
+                            'case "$a7c_o" in *"ZVC_LOAD_OK count=18 apply0_rc=0"*) a7c_g=1 ;; esac; fi; '
+                            'a7c_m=""; if [ "$a7c_g" = 1 ]; then a7c_g=0; '
+                            f'echo "__A7CAB_{act_nonce}_guard_check__"; '
+                            f"a7c_o=$({chk_cmd} 2>&1); a7c_r=$?; "
+                            'case "$a7c_o" in ?*) printf \'%s\\n\' "$a7c_o" ;; esac; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_guard_check__:$a7c_r"; '
+                            'case "$a7c_r:$a7c_o" in 0:*MLV2_RESULT=0*) '
+                            'case "$a7c_o" in '
+                            '*"STATE hooks=stock v1_build=-1 shim=zero"*) '
+                            'case "$a7c_o" in *"STATE hooks=v2 v1_build=-1 shim=shim"*) ;; *) a7c_m=stock ;; esac ;; '
+                            '*"STATE hooks=v2 v1_build=-1 shim=shim"*) a7c_m=v2 ;; '
+                            'esac ;; esac; fi; '
+                            'case "$a7c_m" in '
+                            f'v2) echo "__A7CAB_{act_nonce}_guard_install__"; echo "ALREADY_V2"; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_guard_install__:0"; a7c_g=1 ;; '
+                            f'stock) echo "__A7CAB_{act_nonce}_guard_install__"; '
+                            f"a7c_o=$({{ {inst_cmd}; }} 2>&1); a7c_r=$?; "
+                            'case "$a7c_o" in ?*) printf \'%s\\n\' "$a7c_o" ;; esac; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_guard_install__:$a7c_r"; '
+                            'case "$a7c_o" in *INSTALL_RC=0*) case "$a7c_o" in *MLV2_RESULT=0*) a7c_g=1 ;; esac ;; esac ;; '
+                            'esac; '
+                            'if [ "$a7c_g" = 1 ]; then '
+                            f'echo "__A7CAB_{act_nonce}_im_pid_after__"; '
+                            f"a7c_o=$({pid_cmd} 2>&1); a7c_r=$?; "
+                            'case "$a7c_o" in ?*) printf \'%s\\n\' "$a7c_o" ;; esac; '
+                            f'echo ""; echo "__A7CAD_{act_nonce}_im_pid_after__:$a7c_r"; fi'
+                        )
+                    ),
+                )[-1],
+                timeout=90.0,
             )
+            act_batch = ins_zvc
+            if not isinstance(act_batch, dict) or not isinstance(act_batch.get("output"), str):
+                raise RuntimeError(f"Malformed activate_batch response: {act_batch!r}")
+            act_out = act_batch["output"]
+            act_pos = 0
+
+            def _extract_act_section(sec_tag: str, sec_cmd: str) -> dict:
+                nonlocal act_pos
+                b_tok = f"__A7CAB_{act_nonce}_{sec_tag}__"
+                d_tok = f"__A7CAD_{act_nonce}_{sec_tag}__"
+                mb = re.compile(r"(?:^|\n)" + re.escape(b_tok) + r"\r?\n").search(act_out, act_pos)
+                if mb is None:
+                    raise RuntimeError(f"Missing or malformed activate_batch begin marker for {sec_tag}")
+                if (
+                    f"__A7CAB_{act_nonce}_" in act_out[act_pos : mb.start()]
+                    or f"__A7CAD_{act_nonce}_" in act_out[act_pos : mb.start()]
+                ):
+                    raise RuntimeError(f"Unexpected activate_batch marker before {sec_tag}")
+                md = re.compile(r"\r?\n" + re.escape(d_tok) + r":(\d+)(?=\r?\n|$)").search(act_out, mb.end())
+                if md is None:
+                    raise RuntimeError(f"Missing or malformed activate_batch end marker for {sec_tag}")
+                sec_body = act_out[mb.end() : md.start()]
+                if f"__A7CAB_{act_nonce}_" in sec_body or f"__A7CAD_{act_nonce}_" in sec_body:
+                    raise RuntimeError(f"Nested or corrupted activate_batch marker inside {sec_tag}")
+                act_pos = md.end()
+                return {
+                    "tag": sec_tag,
+                    "cmd": sec_cmd,
+                    "exit_code": int(md.group(1)),
+                    "output": sec_body,
+                }
+
+            def _ensure_no_trailing_act_markers(after_stage: str) -> None:
+                rem = act_out[act_pos:]
+                if f"__A7CAB_{act_nonce}_" in rem or f"__A7CAD_{act_nonce}_" in rem:
+                    raise RuntimeError(f"Unexpected trailing activate_batch marker after {after_stage}")
+
+            ins_zvc = _extract_act_section("insmod_zvc", ins_cmd)
             record["insmod_zvc"] = ins_zvc
             if "INSMOD_RC=0" not in ins_zvc["output"] or "zvc_fl4" not in ins_zvc["output"]:
+                _ensure_no_trailing_act_markers("insmod_zvc")
                 raise RuntimeError(f"insmod zvc_fl4.ko failed: {ins_zvc}")
             print("[a7c-beta] zvc_fl4.ko loaded in RAM", flush=True)
 
-            zvc_load = exec_ram_shell(
-                camera.dev,
-                "zvc_load",
-                "/tmp_bt/zvc_ctl load && /tmp_bt/zvc_ctl stat && dmesg | grep zvc_fl4 || true",
-            )
+            zvc_load = _extract_act_section("zvc_load", zvc_cmd)
             record["zvc_load"] = zvc_load
             if "ZVC_LOAD_OK count=18 apply0_rc=0" not in zvc_load["output"]:
+                _ensure_no_trailing_act_markers("zvc_load")
                 raise RuntimeError(f"zvc_ctl load failed: {zvc_load}")
             print("[a7c-beta] zvc_ctl loaded 18-slot LUT catalog (currently Stock slot 0)", flush=True)
 
-            chk = exec_ram_shell(camera.dev, "guard_check", "/tmp_bt/mlv2_guard check /tmp_bt/mlv2.req")
+            chk = _extract_act_section("guard_check", chk_cmd)
             record["guard_check"] = chk
             print("[a7c-beta] mlv2_guard check:\n" + chk["output"].strip(), flush=True)
             if chk["exit_code"] != 0 or "MLV2_RESULT=0" not in chk["output"]:
+                _ensure_no_trailing_act_markers("guard_check")
                 raise RuntimeError(f"mlv2_guard check failed (aborting before install): {chk}")
             is_stock = "STATE hooks=stock v1_build=-1 shim=zero" in chk["output"]
             is_v2 = "STATE hooks=v2 v1_build=-1 shim=shim" in chk["output"]
-            if not (is_stock or is_v2):
+            if is_stock == is_v2:
+                _ensure_no_trailing_act_markers("guard_check")
                 raise RuntimeError(f"Unexpected im.elf hook/cave state (fail-closed): {chk['output']}")
 
             if is_v2:
+                inst_skip = _extract_act_section("guard_install", "")
+                if inst_skip["exit_code"] != 0 or inst_skip["output"].strip() != "ALREADY_V2":
+                    raise RuntimeError(f"Malformed guard_install skip section: {inst_skip}")
                 print("[a7c-beta] mlv2 v2 hooks already installed; skipping install.", flush=True)
                 record["guard_install"] = {"skipped": True, "reason": "already_v2"}
             else:
-                time.sleep(1.0)
+                inst = _extract_act_section("guard_install", inst_cmd)
                 print("[a7c-beta] Running mlv2_guard install (redirected to /tmp_bt/mlv2_install.log)...", flush=True)
-                inst = exec_ram_shell(
-                    camera.dev,
-                    "guard_install",
-                    "/tmp_bt/mlv2_guard install /tmp_bt/mlv2.req > /tmp_bt/mlv2_install.log 2>&1; "
-                    "inst_rc=$?; busybox cat /tmp_bt/mlv2_install.log; echo INSTALL_RC=$inst_rc",
-                    timeout=90.0,
-                )
                 record["guard_install"] = inst
                 print("[a7c-beta] mlv2_guard install:\n" + inst["output"].strip(), flush=True)
                 if "INSTALL_RC=0" not in inst["output"] or "MLV2_RESULT=0" not in inst["output"]:
+                    _ensure_no_trailing_act_markers("guard_install")
                     raise RuntimeError(f"mlv2_guard install failed: {inst}")
 
-            post_pid = exec_readonly_shell(camera.dev, "im_pid_after", "pidof im.elf")
+            post_pid = _extract_act_section("im_pid_after", pid_cmd)
+            _ensure_no_trailing_act_markers("im_pid_after")
             record["im_pid_after"] = post_pid
             after_pids = [p for p in post_pid["output"].split() if p.isdigit()]
             if after_pids != [im_pid]:
