@@ -99,6 +99,7 @@ def _getDevice(dev, classType):
  dev.reset()
  config, interfaces = dev.getConfigurationDescriptor(0)
  interface, eps = interfaces[0]
+ dev._cachedEndpoints = eps
  if interface.binterfaceClass == classType:
   desc = dev.getDeviceDescriptor()
   return UsbDeviceHandle(dev, desc.idVendor, desc.idProduct)
@@ -199,6 +200,9 @@ class UsbBackend(BaseUsbBackend):
   return desc.idVendor, desc.idProduct
 
  def getEndpoints(self):
+  eps = getattr(self, '_cachedEndpoints', None)
+  if eps is not None:
+   return eps
   config, interfaces = self.getConfigurationDescriptor(0)
   interface, eps = interfaces[0]
   return eps

@@ -181,14 +181,38 @@ class _MscDriver(BaseMscDriver):
    cbdSize = len(cbd),
    direction = direction,
    timeout = 60000,
-   bufferSize = len(buffer),
-   buffer = buffer,
   )
-  descSize = c_size_t(sizeof(SCSI_COMMAND_DESC_MEMORYBLOCK))
-  output = create_string_buffer(512)
-  outputSize = c_size_t(512)
+  if isinstance(buffer, bytes):
+   bufLen = len(buffer)
+   cBuf = c_char_p(buffer)
+   bufPtr = cast(cBuf, POINTER(c_ubyte))
+  elif isinstance(buffer, (bytearray, memoryview)):
+   mv = memoryview(buffer)
+   if not mv.readonly and mv.c_contiguous:
+    bufLen = mv.nbytes
+    cBuf = (c_ubyte * bufLen).from_buffer(mv)
+   else:
+    raw = mv.tobytes()
+    bufLen = len(raw)
+    cBuf = c_char_p(raw)
+   bufPtr = cast(cBuf, POINTER(c_ubyte))
+  else:
+   bufLen = len(buffer)
+   cBuf = buffer
+   bufPtr = cast(buffer, POINTER(c_ubyte))
+  desc.bufferSize = bufLen
+  desc.buffer = bufPtr
+  outRef = getattr(self, '_outRef', None)
+  if outRef is None:
+   self._outBuf = (c_char * 512)()
+   outRef = byref(self._outBuf)
+   self._outRef = outRef
+   self._outSize = c_size_t(512)
+   self._outSizeRef = byref(self._outSize)
+   self._descSize = c_size_t(sizeof(SCSI_COMMAND_DESC_MEMORYBLOCK))
+  self._outSize.value = 512
 
-  res = iokit.IOConnectCallStructMethod(self.dev, kextSendMemoryBlock, byref(desc), descSize, byref(output), byref(outputSize))
+  res = iokit.IOConnectCallStructMethod(self.dev, kextSendMemoryBlock, byref(desc), self._descSize, outRef, self._outSizeRef)
 
   if res == 0:
    return MSC_SENSE_OK
@@ -198,11 +222,11 @@ class _MscDriver(BaseMscDriver):
    return MSC_SENSE_ERROR_UNKNOWN
 
  def sendCommand(self, command):
-  buffer = (c_ubyte * 0)()
+  buffer = b''
   return self._send(command, kSCSIDataTransfer_NoDataTransfer, buffer)
 
  def sendWriteCommand(self, command, data):
-  buffer = (c_ubyte * len(data)).from_buffer_copy(data)
+  buffer = data
   return self._send(command, kSCSIDataTransfer_FromInitiatorToTarget, buffer)
 
  def sendReadCommand(self, command, size):

@@ -78,9 +78,147 @@ def installApp(dev, apkFile=None, appPackage=None, outFile=None):
   return result
 
 
+def _extractRawApkTargets(apkFile):
+ import zlib
+ if isinstance(apkFile, io.BytesIO):
+  data = apkFile.getvalue()
+ elif isinstance(apkFile, (bytes, bytearray)):
+  data = apkFile
+ else:
+  return None
+ total = len(data)
+ if total < 22:
+  return None
+ eocdPos = -1
+ if data[total - 22:total - 18] == b'PK\x05\x06' and struct.unpack_from('<H', data, total - 2)[0] == 0:
+  eocdPos = total - 22
+ else:
+  minPos = max(0, total - 22 - 65535)
+  pos = data.rfind(b'PK\x05\x06', minPos, total)
+  if pos >= minPos and pos + 22 <= total and pos + 22 + struct.unpack_from('<H', data, pos + 20)[0] == total:
+   eocdPos = pos
+ if eocdPos < 0:
+  return None
+ if eocdPos >= 20 and data[eocdPos - 20:eocdPos - 16] == b'PK\x06\x07':
+  return None
+ _sig, diskNo, cdDisk, diskEntries, totalEntries, cdSize, cdOffset, _cLen = struct.unpack_from('<4sHHHHIIH', data, eocdPos)
+ if diskNo != 0 or cdDisk != 0 or diskEntries != totalEntries:
+  return None
+ if totalEntries == 0xFFFF or cdSize == 0xFFFFFFFF or cdOffset == 0xFFFFFFFF:
+  return None
+ if cdSize < 46 or cdOffset + cdSize != eocdPos or data[cdOffset:cdOffset + 4] != b'PK\x01\x02':
+  return None
+
+ cdEnd = eocdPos
+ manifestEntry = None
+ pos = data.find(b'AndroidManifest.xml', cdOffset, cdEnd)
+ while pos != -1:
+  ePos = pos - 46
+  if ePos >= cdOffset and data[ePos:ePos + 4] == b'PK\x01\x02':
+   fnLen, exLen, cmLen = struct.unpack_from('<HHH', data, ePos + 28)
+   nextPos = ePos + 46 + fnLen + exLen + cmLen
+   if fnLen == 19 and nextPos <= cdEnd and (nextPos == cdEnd or data[nextPos:nextPos + 4] == b'PK\x01\x02'):
+    if manifestEntry is not None:
+     return None
+    manifestEntry = ePos
+  pos = data.find(b'AndroidManifest.xml', pos + 1, cdEnd)
+ if manifestEntry is None:
+  return None
+
+ rsaEntries = []
+ pos = data.find(b'META-INF/', cdOffset, cdEnd)
+ while pos != -1:
+  ePos = pos - 46
+  if ePos >= cdOffset and data[ePos:ePos + 4] == b'PK\x01\x02':
+   fnLen, exLen, cmLen = struct.unpack_from('<HHH', data, ePos + 28)
+   nextPos = ePos + 46 + fnLen + exLen + cmLen
+   if fnLen >= 13 and pos + fnLen <= cdEnd and data[pos + fnLen - 4:pos + fnLen] == b'.RSA':
+    if nextPos <= cdEnd and (nextPos == cdEnd or data[nextPos:nextPos + 4] == b'PK\x01\x02'):
+     rsaEntries.append(ePos)
+     if len(rsaEntries) > 1:
+      return None
+  pos = data.find(b'META-INF/', pos + 1, cdEnd)
+
+ def readEntry(ePos):
+  flags, method = struct.unpack_from('<HH', data, ePos + 8)
+  if flags & 0x2061 or method not in (0, 8):
+   return None
+  crcExpected, compSize, uncompSize = struct.unpack_from('<III', data, ePos + 16)
+  fnLen = struct.unpack_from('<H', data, ePos + 28)[0]
+  localOff = struct.unpack_from('<I', data, ePos + 42)[0]
+  if compSize == 0xFFFFFFFF or uncompSize == 0xFFFFFFFF or localOff == 0xFFFFFFFF or uncompSize > 16777216:
+   return None
+  if localOff + 30 > cdOffset or data[localOff:localOff + 4] != b'PK\x03\x04':
+   return None
+  lFlags, lMethod = struct.unpack_from('<HH', data, localOff + 6)
+  if lFlags & 0x2061 or lMethod != method:
+   return None
+  lFnLen, lExLen = struct.unpack_from('<HH', data, localOff + 26)
+  if lFnLen != fnLen or data[localOff + 30:localOff + 30 + lFnLen] != data[ePos + 46:ePos + 46 + fnLen]:
+   return None
+  dStart = localOff + 30 + lFnLen + lExLen
+  dEnd = dStart + compSize
+  if dEnd > cdOffset:
+   return None
+  comp = data[dStart:dEnd]
+  if method == 0:
+   if compSize != uncompSize:
+    return None
+   raw = bytes(comp) if not isinstance(comp, bytes) else comp
+  else:
+   try:
+    raw = zlib.decompress(comp, -15, uncompSize or 1)
+   except zlib.error:
+    return None
+  if len(raw) != uncompSize or (zlib.crc32(raw) & 0xFFFFFFFF) != crcExpected:
+   return None
+  return raw
+
+ manifestBytes = readEntry(manifestEntry)
+ if manifestBytes is None:
+  return None
+ rsaBytesList = []
+ for rPos in rsaEntries:
+  rBytes = readEntry(rPos)
+  if rBytes is None:
+   return None
+  rsaBytesList.append(rBytes)
+ return manifestBytes, rsaBytesList
+
+
 def checkApk(apkFile):
  from ..apk import ApkParser
  try:
+  parseMeta = getattr(ApkParser, '_parseAxmlMeta', None)
+  extractCerts = getattr(ApkParser, '_extractPkcs7Certs', None)
+  targets = _extractRawApkTargets(apkFile) if (parseMeta is not None and extractCerts is not None) else None
+  if targets is not None:
+   manifestBytes, rsaList = targets
+   meta = parseMeta(manifestBytes)
+   if meta is not None:
+    pkg, verCode, verName, sdk = meta
+    if verCode is None:
+     raise ValueError('Missing versionCode')
+    print('%-9s%s' % ('Package: ', pkg))
+    print('%-9s%s' % ('Version: ', verName))
+    if sdk is None:
+     raise IndexError('Missing minSdkVersion')
+    if sdk > 10:
+     print('Warning: This app might not be compatible with the device (minSdkVersion = %d)' % sdk)
+    if len(rsaList) != 1:
+     print('Warning: Cannot read apk certificate')
+    else:
+     certs = extractCerts(rsaList[0])
+     if certs is None:
+      try:
+       from ..apk import ContentInfo
+       certs = [c.dump() for c in ContentInfo.load(rsaList[0])['content']['certificates']]
+      except:
+       certs = ()
+     if len(certs) != 1:
+      print('Warning: Cannot read apk certificate')
+    return
+
   apk = ApkParser(apkFile)
 
   props = [
