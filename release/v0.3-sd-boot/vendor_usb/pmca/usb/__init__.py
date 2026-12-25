@@ -104,18 +104,56 @@ class MtpDevice(UsbDevice):
   offset, vendorExtension = self._parseString(data, offset)
   offset += 2
 
-  offset, operationsSupported = self._parseIntArray(data, offset)
-  offset, eventsSupported = self._parseIntArray(data, offset)
-  offset, devicePropertiesSupported = self._parseIntArray(data, offset)
-  offset, captureFormats = self._parseIntArray(data, offset)
-  offset, imageFormats = self._parseIntArray(data, offset)
+  try:
+   _u32, _uf, _u16dec = MtpDevice._DI_FAST
+  except AttributeError:
+   import codecs
+   _u32, _uf, _u16dec = MtpDevice._DI_FAST = (struct.Struct('<I').unpack_from, struct.unpack_from, codecs.utf_16_le_decode)
 
-  offset, manufacturer = self._parseString(data, offset)
-  offset, model = self._parseString(data, offset)
-  offset, version = self._parseString(data, offset)
-  offset, serial = self._parseString(data, offset)
+  nOps = _u32(data, offset)[0]
+  offset += 4
+  if nOps:
+   operationsSupported = set(_uf('<%dH' % nOps, data, offset))
+   offset += 2 * nOps
+  else:
+   operationsSupported = set()
 
-  return MtpDeviceInfo(manufacturer, model, serial, set(operationsSupported), vendorExtension)
+  n = len(data)
+  for _ in (0, 1, 2, 3):
+   offset += 4 + 2 * _u32(data, offset)[0]
+   if offset > n:
+    raise struct.error('truncated MTP int array')
+
+  if offset < n and offset + 1 + 2 * data[offset] <= n:
+   l = data[offset]
+   end = offset + 1 + 2 * l
+   manufacturer = _u16dec(data[offset + 1:end], 'strict', True)[0][:-1] if l else ''
+   offset = end
+  else:
+   offset, manufacturer = self._parseString(data, offset)
+
+  if offset < n and offset + 1 + 2 * data[offset] <= n:
+   l = data[offset]
+   end = offset + 1 + 2 * l
+   model = _u16dec(data[offset + 1:end], 'strict', True)[0][:-1] if l else ''
+   offset = end
+  else:
+   offset, model = self._parseString(data, offset)
+
+  if offset < n and offset + 1 + 2 * data[offset] <= n:
+   offset += 1 + 2 * data[offset]
+  else:
+   offset, _ = self._parseString(data, offset)
+
+  if offset < n and offset + 1 + 2 * data[offset] <= n:
+   l = data[offset]
+   end = offset + 1 + 2 * l
+   serial = _u16dec(data[offset + 1:end], 'strict', True)[0][:-1] if l else ''
+   offset = end
+  else:
+   offset, serial = self._parseString(data, offset)
+
+  return MtpDeviceInfo(manufacturer, model, serial, operationsSupported, vendorExtension)
 
  def openSession(self, id=1):
   """Opens a new MTP session"""
