@@ -1,5 +1,7 @@
 import abc
+from codecs import utf_16_le_decode
 from collections import namedtuple
+import struct
 
 from .driver import *
 from ..util import *
@@ -88,16 +90,22 @@ class MtpDevice(UsbDevice):
     raise MtpException(msg)
 
  def _parseString(self, data, offset):
-  length = parse8(data[offset:offset+1])
+  length = data[offset] if offset < len(data) else parse8(b'')
   offset += 1
+  if length == 0:
+   return offset, ''
   end = offset + 2*length
-  return end, data[offset:end].decode('utf16')[:-1]
+  return end, utf_16_le_decode(data[offset:end], 'strict', True)[0][:-1]
 
  def _parseIntArray(self, data, offset):
-  length = parse32le(data[offset:offset+4])
+  length = struct.unpack_from('<I', data, offset)[0]
   offset += 4
+  if length == 0:
+   return offset, []
   end = offset + 2*length
-  return end, [parse16le(data[o:o+2]) for o in range(offset, end, 2)]
+  if end > len(data):
+   raise struct.error('truncated MTP int array')
+  return end, list(struct.unpack_from('<%dH' % length, data, offset))
 
  def _parseDeviceInfo(self, data):
   offset = 8

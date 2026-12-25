@@ -15,9 +15,9 @@ class Property(abc.ABC):
 
 
 class BackupProperty(Property):
- def __init__(self, backend, name):
+ def __init__(self, backend, name, backup=None):
   super(BackupProperty, self).__init__(backend)
-  self._backup = BackupInterface(BackupPlatformDataInterface(backend))
+  self._backup = backup if backup is not None else BackupInterface(BackupPlatformDataInterface(backend))
   self.name = name
 
  def _read(self):
@@ -35,9 +35,9 @@ class HexBackupProperty(BackupProperty):
 
 
 class BackupRegionProperty(Property):
- def __init__(self, backend):
+ def __init__(self, backend, backup=None):
   super(BackupRegionProperty, self).__init__(backend)
-  self._backup = BackupInterface(BackupPlatformDataInterface(backend))
+  self._backup = backup if backup is not None else BackupInterface(BackupPlatformDataInterface(backend))
 
  def get(self):
   return self._backup.getRegion()
@@ -55,17 +55,20 @@ class FirmwareVersionProperty(Property):
 
 class PropertyInterface:
  def __init__(self, backend):
+  self.backend = backend
   self._props = OrderedDict()
+  isBackup = isinstance(backend, BackupPlatformBackend)
+  self._backup = BackupInterface(BackupPlatformDataInterface(backend)) if isBackup else None
 
-  if isinstance(backend, BackupPlatformBackend):
-   self.addProp('modelName', 'Model', StrBackupProperty(backend, 'modelName'))
-   self.addProp('modelCode', 'Product code', HexBackupProperty(backend, 'modelCode'))
-   self.addProp('serialNumber', 'Serial number', HexBackupProperty(backend, 'serialNumber'))
-   self.addProp('backupRegion', 'Backup region', BackupRegionProperty(backend))
+  if isBackup:
+   self.addProp('modelName', 'Model', StrBackupProperty(backend, 'modelName', self._backup))
+   self.addProp('modelCode', 'Product code', HexBackupProperty(backend, 'modelCode', self._backup))
+   self.addProp('serialNumber', 'Serial number', HexBackupProperty(backend, 'serialNumber', self._backup))
+   self.addProp('backupRegion', 'Backup region', BackupRegionProperty(backend, self._backup))
   if isinstance(backend, FilePlatformBackend):
    self.addProp('firmwareVersion', 'Firmware version', FirmwareVersionProperty(backend))
-  if isinstance(backend, BackupPlatformBackend):
-   self.addProp('androidPlatformVersion', 'Android platform version', StrBackupProperty(backend, 'androidPlatformVersion'))
+  if isBackup:
+   self.addProp('androidPlatformVersion', 'Android platform version', StrBackupProperty(backend, 'androidPlatformVersion', self._backup))
 
  def addProp(self, name, desc, prop):
   self._props[name] = (desc, prop)
