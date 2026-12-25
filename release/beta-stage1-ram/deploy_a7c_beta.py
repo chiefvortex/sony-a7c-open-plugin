@@ -406,23 +406,109 @@ def upload_and_verify_ram_file(camera, dest: str, data: bytes) -> dict:
     }
 
 
+_PREFLIGHT_SIMPLE_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("proc_version", "busybox cat /proc/version"),
+    ("proc_mounts", "busybox cat /proc/mounts"),
+    ("preload_check", "ls -la /etc/ld.so.preload /setting/zvc 2>&1"),
+    ("im_pid", "pidof im.elf"),
+    ("tmp_bt_before", "ls -la /tmp_bt 2>&1"),
+    ("modules_before", "busybox cat /proc/modules"),
+)
+_IM_MAPS_FILTER_ARGS = (
+    "-F -e '/usr/lib/viewUnified2.so' -e '/usr/lib/libObj.so' -e '/usr/lib/libtestcmd.so'"
+)
+
+
+def _im_maps_filter_cmd(pid: str) -> str:
+    return f'busybox grep {_IM_MAPS_FILTER_ARGS} "/proc/{pid}/maps" || true'
+
+
 def _collect_live_preflight(dev) -> dict[str, dict]:
-    out = {
-        "proc_version": exec_readonly_shell(dev, "proc_version", "busybox cat /proc/version"),
-        "proc_mounts": exec_readonly_shell(dev, "proc_mounts", "busybox cat /proc/mounts"),
-        "preload_check": exec_readonly_shell(
-            dev, "preload_check", "ls -la /etc/ld.so.preload /setting/zvc 2>&1"
-        ),
-        "im_pid": exec_readonly_shell(dev, "im_pid", "pidof im.elf"),
-        "tmp_bt_before": exec_readonly_shell(dev, "tmp_bt_before", "ls -la /tmp_bt 2>&1"),
-        "modules_before": exec_readonly_shell(dev, "modules_before", "busybox cat /proc/modules"),
-    }
-    pids = [p for p in out["im_pid"]["output"].split() if p.isdigit()]
-    if len(pids) == 1:
-        out["im_maps"] = exec_readonly_shell(dev, "im_maps", f"busybox cat /proc/{pids[0]}/maps")
-    else:
-        out["im_maps"] = {"tag": "im_maps", "cmd": "", "exit_code": 1, "output": ""}
-    return out
+    bnonce = f"{time.monotonic_ns():x}"
+    parts: list[str] = []
+    for idx, (sec_tag, sec_cmd) in enumerate(_PREFLIGHT_SIMPLE_SECTIONS):
+        validate_readonly_command(sec_cmd)
+        b_tok = f"__A7CS_{bnonce}_{idx}__"
+        d_tok = f"__A7CE_{bnonce}_{idx}__"
+        if sec_tag == "im_pid":
+            body = (
+                'a7c_pids=$(pidof im.elf); a7c_src=$?; '
+                'if [ -n "$a7c_pids" ]; then printf \'%s\\n\' "$a7c_pids"; fi'
+            )
+        else:
+            body = f"{sec_cmd}; a7c_src=$?"
+        parts.append(f'echo "{b_tok}"; {body}; echo ""; echo "{d_tok}:$a7c_src"')
+
+    maps_idx = len(_PREFLIGHT_SIMPLE_SECTIONS)
+    mb_tok = f"__A7CS_{bnonce}_{maps_idx}__"
+    md_tok = f"__A7CE_{bnonce}_{maps_idx}__"
+    parts.append(
+        f'echo "{mb_tok}"; '
+        'a7c_p=""; a7c_cnt=0; '
+        'for a7c_w in $a7c_pids; do '
+        'case "$a7c_w" in \'\'|*[!0-9]*) ;; *) a7c_p="$a7c_w"; a7c_cnt=$((a7c_cnt + 1)) ;; esac; '
+        'done; '
+        'if [ "$a7c_cnt" -eq 1 ]; then '
+        f'busybox grep {_IM_MAPS_FILTER_ARGS} "/proc/$a7c_p/maps" || true; a7c_src=$?; '
+        'else a7c_src=1; fi; '
+        f'echo ""; echo "{md_tok}:$a7c_src"'
+    )
+    batch_cmd = "; ".join(parts)
+
+    try:
+        batch_res = exec_readonly_shell(dev, "live_preflight", batch_cmd)
+        text = batch_res["output"]
+        out: dict[str, dict] = {}
+        pos = 0
+        all_specs = [*_PREFLIGHT_SIMPLE_SECTIONS, ("im_maps", "")]
+        raw_sections: dict[str, tuple[int, str]] = {}
+        for idx, (sec_tag, _sec_cmd) in enumerate(all_specs):
+            b_tok = f"__A7CS_{bnonce}_{idx}__"
+            d_tok = f"__A7CE_{bnonce}_{idx}__"
+            b_re = re.compile(r"(?:^|\n)" + re.escape(b_tok) + r"\r?\n")
+            d_re = re.compile(r"\r?\n" + re.escape(d_tok) + r":(\d+)(?=\r?\n|$)")
+            mb = b_re.search(text, pos)
+            if mb is None:
+                raise ValueError(f"Missing preflight section begin token for {sec_tag}")
+            md = d_re.search(text, mb.end())
+            if md is None:
+                raise ValueError(f"Missing preflight section end token for {sec_tag}")
+            raw_sections[sec_tag] = (int(md.group(1)), text[mb.end() : md.start()])
+            pos = md.end()
+
+        for sec_tag, sec_cmd in _PREFLIGHT_SIMPLE_SECTIONS:
+            rc, sec_out = raw_sections[sec_tag]
+            out[sec_tag] = {
+                "tag": sec_tag,
+                "cmd": sec_cmd,
+                "exit_code": rc,
+                "output": sec_out,
+            }
+        pids = [p for p in out["im_pid"]["output"].split() if p.isdigit()]
+        if len(pids) == 1:
+            maps_rc, maps_out = raw_sections["im_maps"]
+            out["im_maps"] = {
+                "tag": "im_maps",
+                "cmd": _im_maps_filter_cmd(pids[0]),
+                "exit_code": maps_rc,
+                "output": maps_out,
+            }
+        else:
+            out["im_maps"] = {"tag": "im_maps", "cmd": "", "exit_code": 1, "output": ""}
+        return out
+    except (RuntimeError, ValueError) as exc:
+        if isinstance(exc, RuntimeError) and "Terminal output limit exceeded" in str(exc):
+            raise
+        out = {
+            sec_tag: exec_readonly_shell(dev, sec_tag, sec_cmd)
+            for sec_tag, sec_cmd in _PREFLIGHT_SIMPLE_SECTIONS
+        }
+        pids = [p for p in out["im_pid"]["output"].split() if p.isdigit()]
+        if len(pids) == 1:
+            out["im_maps"] = exec_readonly_shell(dev, "im_maps", _im_maps_filter_cmd(pids[0]))
+        else:
+            out["im_maps"] = {"tag": "im_maps", "cmd": "", "exit_code": 1, "output": ""}
+        return out
 
 
 def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
@@ -516,8 +602,8 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
             fnv_core = exec_ram_shell(camera.dev, "fnv_core", "/tmp_bt/mlv2_guard fnv /tmp_bt/mlv2/core.bin")
             fnv_lp = exec_ram_shell(camera.dev, "fnv_lp", "/tmp_bt/mlv2_guard fnv /tmp_bt/mods/LookPicker.mod")
             record["fnv_smoke"] = {"core": fnv_core, "look_picker": fnv_lp}
-            exp_core_fnv = f"FNV size=10736 fnv={fnv1a_32(payloads[2][1]):08x}"
-            exp_lp_fnv = f"FNV size={len(payloads[4][1])} fnv={fnv1a_32(payloads[4][1]):08x}"
+            exp_core_fnv = f"FNV size=10736 fnv={uploads[2]['fnv1a_32']}"
+            exp_lp_fnv = f"FNV size={len(payloads[4][1])} fnv={uploads[4]['fnv1a_32']}"
             if fnv_core["exit_code"] != 0 or exp_core_fnv not in fnv_core["output"]:
                 raise RuntimeError(f"mlv2_guard fnv core smoke failed: {fnv_core}")
             if fnv_lp["exit_code"] != 0 or exp_lp_fnv not in fnv_lp["output"]:

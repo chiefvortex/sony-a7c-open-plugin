@@ -26,6 +26,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import ctypes.util
 import hashlib
 import json
@@ -55,6 +56,9 @@ DISABLE_TMP = "/tmp_bt/a7c_boot_disable"
 FILE_CONTROL = 0xFF01
 FILE_CONTROL_READ = 2
 TERMINAL_OUTPUT_LIMIT = 512 * 1024
+
+SONY_USB_VID = 0x054C
+SONY_RETRY_PIDS = frozenset({0x0D29, 0x0336, 0x02A9})
 
 BOOT_DEST_ALLOWLIST = frozenset(
     {
@@ -274,13 +278,24 @@ def validate_boot_shell_command(cmd: str) -> str:
     return cmd
 
 
-def _verify_file_spec(path: Path, expected_bytes: int, expected_sha256: str) -> bytes:
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing required release file: {path}")
-    data = path.read_bytes()
-    if len(data) != expected_bytes:
-        raise RuntimeError(f"Size mismatch for {path.name}: got {len(data)}, expected {expected_bytes}")
-    digest = hashlib.sha256(data).hexdigest()
+def _verify_file_spec(
+    path: Path,
+    expected_bytes: int,
+    expected_sha256: str,
+    _cache: dict[Path, tuple[bytes, str]] | None = None,
+) -> bytes:
+    cached = _cache.get(path) if _cache is not None else None
+    if cached is not None:
+        data, digest = cached
+        if len(data) != expected_bytes:
+            raise RuntimeError(f"Size mismatch for {path.name}: got {len(data)}, expected {expected_bytes}")
+    else:
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing required release file: {path}")
+        data = path.read_bytes()
+        if len(data) != expected_bytes:
+            raise RuntimeError(f"Size mismatch for {path.name}: got {len(data)}, expected {expected_bytes}")
+        digest = hashlib.sha256(data).hexdigest()
     if digest != expected_sha256:
         raise RuntimeError(
             f"SHA-256 mismatch for {path.name}: got {digest}, expected {expected_sha256}"
@@ -288,14 +303,22 @@ def _verify_file_spec(path: Path, expected_bytes: int, expected_sha256: str) -> 
     return data
 
 
-def _resolve_sd_artifact_specs(base_dir: Path, lang: str = "auto") -> list[SdFileSpec]:
+def _resolve_sd_artifact_specs(
+    base_dir: Path,
+    lang: str = "auto",
+    _cache: dict[Path, tuple[bytes, str]] | None = None,
+) -> list[SdFileSpec]:
     if lang not in ("auto", "zh", "en"):
         raise ValueError(f"Unsupported lang: {lang!r} (expected auto, zh, or en)")
     selected_lang = lang
     if selected_lang == "auto":
         lp_path = base_dir / "sd_card_files" / "mods" / "LookPicker.mod"
-        if lp_path.is_file() and hashlib.sha256(lp_path.read_bytes()).hexdigest() == _EN_LOOK_PICKER_SHA256:
-            selected_lang = "en"
+        if lp_path.is_file():
+            lp_data = lp_path.read_bytes()
+            lp_digest = hashlib.sha256(lp_data).hexdigest()
+            if _cache is not None:
+                _cache[lp_path] = (lp_data, lp_digest)
+            selected_lang = "en" if lp_digest == _EN_LOOK_PICKER_SHA256 else "zh"
         else:
             selected_lang = "zh"
     if selected_lang == "zh":
@@ -327,10 +350,16 @@ def load_and_verify_all(
         data = _verify_file_spec(base_dir / spec.rel_src, spec.expected_bytes, spec.expected_sha256)
         boot_loaded.append((spec, data))
 
-    sd_specs = _resolve_sd_artifact_specs(base_dir, lang=lang)
+    file_cache: dict[Path, tuple[bytes, str]] = {}
+    sd_specs = _resolve_sd_artifact_specs(base_dir, lang=lang, _cache=file_cache)
     sd_loaded: list[tuple[SdFileSpec, bytes]] = []
     for spec in sd_specs:
-        data = _verify_file_spec(base_dir / spec.rel_src, spec.expected_bytes, spec.expected_sha256)
+        data = _verify_file_spec(
+            base_dir / spec.rel_src,
+            spec.expected_bytes,
+            spec.expected_sha256,
+            _cache=file_cache,
+        )
         sd_loaded.append((spec, data))
 
     return boot_loaded, sd_loaded
@@ -415,13 +444,19 @@ def normalize_sd_dir(raw: str) -> Path:
     return Path(cleaned)
 
 
-def prepare_sd_card(sd_dir: Path | str, base_dir: Path = BASE_DIR, lang: str = "auto") -> dict:
+def prepare_sd_card(
+    sd_dir: Path | str,
+    base_dir: Path = BASE_DIR,
+    lang: str = "auto",
+    sd_loaded: list[tuple[SdFileSpec, bytes]] | None = None,
+) -> dict:
     """Copy /mods/ and /ZVC/ payloads onto an SD card root while preserving existing /ZVC/ files."""
     sd_dir = normalize_sd_dir(str(sd_dir))
     if not sd_dir.is_dir():
         raise FileNotFoundError(f"SD card root directory does not exist: {sd_dir}")
 
-    _, sd_loaded = load_and_verify_all(base_dir, lang=lang)
+    if sd_loaded is None:
+        _, sd_loaded = load_and_verify_all(base_dir, lang=lang)
     mods_dir = sd_dir / "mods"
     zvc_dir = sd_dir / "ZVC"
     mods_dir.mkdir(parents=True, exist_ok=True)
@@ -429,16 +464,20 @@ def prepare_sd_card(sd_dir: Path | str, base_dir: Path = BASE_DIR, lang: str = "
 
     copied: list[dict] = []
     for spec, data in sd_loaded:
+        if len(data) != spec.expected_bytes:
+            raise RuntimeError(
+                f"Size mismatch for {spec.sd_rel_dest}: got {len(data)}, expected {spec.expected_bytes}"
+            )
         dst = sd_dir / spec.sd_rel_dest
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(base_dir / spec.rel_src, dst)
-        written = dst.read_bytes()
-        if written != data or hashlib.sha256(written).hexdigest() != spec.expected_sha256:
-            raise RuntimeError(f"SD copy readback mismatch for {dst}")
+        if not (dst.is_file() and dst.stat().st_size == len(data) and dst.read_bytes() == data):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+            if dst.read_bytes() != data:
+                raise RuntimeError(f"SD copy readback mismatch for {dst}")
         copied.append(
             {
                 "dest": str(dst),
-                "bytes": len(written),
+                "bytes": len(data),
                 "sha256": spec.expected_sha256,
             }
         )
@@ -569,31 +608,232 @@ def format_windows_usb_diagnostics(rows: list[dict]) -> list[str]:
     return []
 
 
+_SONY_WIN_PNP_RE = re.compile(
+    r"VID_054C&(PID_0D29|PID_0336|PID_0D2A|PID_0D2B|PID_02A9)",
+    re.IGNORECASE,
+)
+_DIGCF_PRESENT = 0x00000002
+_DIGCF_ALLCLASSES = 0x00000004
+_SPDRP_DEVICEDESC = 0x00000000
+_SPDRP_CLASS = 0x00000007
+_SPDRP_FRIENDLYNAME = 0x0000000C
+_DN_HAS_PROBLEM = 0x00000400
+_DN_PRIVATE_PROBLEM = 0x00008000
+
+
+class _WinGuid(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class _SpDevInfoData(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("ClassGuid", _WinGuid),
+        ("DevInst", ctypes.c_uint32),
+        ("Reserved", ctypes.c_size_t),
+    ]
+
+
+def _set_win32_sig(fn, argtypes: list, restype) -> None:
+    try:
+        fn.argtypes = argtypes
+        fn.restype = restype
+    except (AttributeError, TypeError):
+        pass
+
+
+def _read_setupapi_reg_str(setupapi, hdev, devinfo_ptr, prop_id: int) -> str | None:
+    buf = ctypes.create_string_buffer(512)
+    reg_type = ctypes.c_uint32(0)
+    req = ctypes.c_uint32(0)
+    ok = setupapi.SetupDiGetDeviceRegistryPropertyW(
+        hdev,
+        devinfo_ptr,
+        prop_id,
+        ctypes.pointer(reg_type),
+        buf,
+        ctypes.sizeof(buf),
+        ctypes.pointer(req),
+    )
+    if not ok and req.value > ctypes.sizeof(buf):
+        buf = ctypes.create_string_buffer(req.value)
+        ok = setupapi.SetupDiGetDeviceRegistryPropertyW(
+            hdev,
+            devinfo_ptr,
+            prop_id,
+            ctypes.pointer(reg_type),
+            buf,
+            ctypes.sizeof(buf),
+            ctypes.pointer(req),
+        )
+    if not ok:
+        return None
+    nbytes = min(req.value, ctypes.sizeof(buf)) if req.value > 0 else ctypes.sizeof(buf)
+    raw = buf.raw[: nbytes & ~1]
+    val = raw.decode("utf-16-le", errors="replace").split("\x00", 1)[0]
+    return val if val else None
+
+
+def _enum_windows_sony_usb_setupapi() -> list[dict]:
+    setupapi = ctypes.windll.setupapi
+    cfgmgr32 = ctypes.windll.CfgMgr32
+
+    _set_win32_sig(
+        setupapi.SetupDiGetClassDevsW,
+        [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32],
+        ctypes.c_void_p,
+    )
+    _set_win32_sig(
+        setupapi.SetupDiEnumDeviceInfo,
+        [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_SpDevInfoData)],
+        ctypes.c_int,
+    )
+    _set_win32_sig(
+        setupapi.SetupDiGetDeviceInstanceIdW,
+        [
+            ctypes.c_void_p,
+            ctypes.POINTER(_SpDevInfoData),
+            ctypes.c_wchar_p,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+        ],
+        ctypes.c_int,
+    )
+    _set_win32_sig(
+        setupapi.SetupDiGetDeviceRegistryPropertyW,
+        [
+            ctypes.c_void_p,
+            ctypes.POINTER(_SpDevInfoData),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+        ],
+        ctypes.c_int,
+    )
+    _set_win32_sig(setupapi.SetupDiDestroyDeviceInfoList, [ctypes.c_void_p], ctypes.c_int)
+    _set_win32_sig(
+        cfgmgr32.CM_Get_DevNode_Status,
+        [
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+        ],
+        ctypes.c_uint32,
+    )
+
+    invalid_handle = ctypes.c_void_p(-1).value
+    hdev = setupapi.SetupDiGetClassDevsW(None, "USB", None, _DIGCF_PRESENT | _DIGCF_ALLCLASSES)
+    if hdev in (None, 0, -1, invalid_handle):
+        raise OSError("SetupDiGetClassDevsW failed")
+
+    rows: list[dict] = []
+    try:
+        devinfo = _SpDevInfoData()
+        devinfo.cbSize = ctypes.sizeof(_SpDevInfoData)
+        devinfo_ptr = ctypes.pointer(devinfo)
+        idx = 0
+        while setupapi.SetupDiEnumDeviceInfo(hdev, idx, devinfo_ptr):
+            idx += 1
+            id_buf = ctypes.create_unicode_buffer(512)
+            id_req = ctypes.c_uint32(0)
+            ok = setupapi.SetupDiGetDeviceInstanceIdW(
+                hdev, devinfo_ptr, id_buf, len(id_buf), ctypes.pointer(id_req)
+            )
+            if not ok and id_req.value > len(id_buf):
+                id_buf = ctypes.create_unicode_buffer(id_req.value)
+                ok = setupapi.SetupDiGetDeviceInstanceIdW(
+                    hdev, devinfo_ptr, id_buf, len(id_buf), ctypes.pointer(id_req)
+                )
+            if not ok:
+                continue
+            instance_id = id_buf.value
+            if not _SONY_WIN_PNP_RE.search(instance_id):
+                continue
+
+            dev_status = ctypes.c_uint32(0)
+            problem = ctypes.c_uint32(0)
+            cr = cfgmgr32.CM_Get_DevNode_Status(
+                ctypes.pointer(dev_status),
+                ctypes.pointer(problem),
+                devinfo.DevInst,
+                0,
+            )
+            if cr != 0:
+                status_str = "Unknown"
+            elif (dev_status.value & (_DN_HAS_PROBLEM | _DN_PRIVATE_PROBLEM)) or problem.value != 0:
+                status_str = "Error"
+            else:
+                status_str = "OK"
+
+            cls_name = _read_setupapi_reg_str(setupapi, hdev, devinfo_ptr, _SPDRP_CLASS)
+            friendly_name = _read_setupapi_reg_str(
+                setupapi, hdev, devinfo_ptr, _SPDRP_FRIENDLYNAME
+            ) or _read_setupapi_reg_str(setupapi, hdev, devinfo_ptr, _SPDRP_DEVICEDESC)
+
+            rows.append(
+                {
+                    "Status": status_str,
+                    "Class": cls_name,
+                    "FriendlyName": friendly_name,
+                    "InstanceId": instance_id,
+                }
+            )
+            devinfo.cbSize = ctypes.sizeof(_SpDevInfoData)
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdev)
+    return rows
+
+
 def diagnose_windows_sony_usb() -> list[str]:
     """Read-only Windows PnP inspection when no camera is opened via libusb."""
     if os.name != "nt":
         return []
-    ps_cmd = (
-        "Get-PnpDevice | Where-Object { $_.InstanceId -match 'VID_054C&(PID_0D29|PID_0336|PID_0D2A|PID_0D2B|PID_02A9)' } "
-        "| Select-Object Status, Class, FriendlyName, InstanceId | ConvertTo-Json -Compress"
-    )
     try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        raw = (proc.stdout or "").strip()
-        if not raw:
-            rows: list[dict] = []
-        else:
-            parsed = json.loads(raw)
-            rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
-        return format_windows_usb_diagnostics(rows)
+        return format_windows_usb_diagnostics(_enum_windows_sony_usb_setupapi())
     except Exception:
-        return []
+        ps_cmd = (
+            "Get-PnpDevice -PresentOnly -InstanceId '*VID_054C*' -ErrorAction SilentlyContinue "
+            "| Where-Object { $_.InstanceId -match 'VID_054C&(PID_0D29|PID_0336|PID_0D2A|PID_0D2B|PID_02A9)' } "
+            "| Select-Object Status, Class, FriendlyName, InstanceId | ConvertTo-Json -Compress"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            raw = (proc.stdout or "").strip()
+            if not raw:
+                rows: list[dict] = []
+            else:
+                parsed = json.loads(raw)
+                rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+            return format_windows_usb_diagnostics(rows)
+        except Exception:
+            return []
+
+
+def _has_sony_service_or_msc_candidate() -> bool:
+    """Return True if a Sony MSC/Updater/Service-Mode USB candidate is currently on the bus."""
+    try:
+        import usb.core
+
+        found = usb.core.find(find_all=True, idVendor=SONY_USB_VID)
+        if found is None:
+            return False
+        return any(getattr(dev, "idProduct", None) in SONY_RETRY_PIDS for dev in found)
+    except Exception:
+        return False
 
 
 def _import_usb_transport():
@@ -720,6 +960,15 @@ def _upload_and_verify_boot_file(camera, dest: str, data: bytes) -> dict:
     }
 
 
+_READONLY_STATUS_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("boot_dir_ls", "ls -la /setting/a7c_boot 2>&1"),
+    ("boot_log", "busybox cat /tmp_bt/mlv2/a7c_boot.log 2>&1"),
+    ("mod_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"),
+    ("ssboot_state", "busybox cat /proc/ssboot/state 2>&1"),
+    ("partitions", "busybox cat /proc/partitions 2>&1"),
+)
+
+
 def _collect_readonly_status(camera) -> dict:
     preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
     preload_txt = (
@@ -727,14 +976,53 @@ def _collect_readonly_status(camera) -> dict:
         if preload_st in (0, 1) and preload_raw is not None
         else None
     )
-    return {
-        "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
-        "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", "ls -la /setting/a7c_boot 2>&1"),
-        "boot_log": exec_readonly_shell(camera.dev, "boot_log", "busybox cat /tmp_bt/mlv2/a7c_boot.log 2>&1"),
-        "mod_log": exec_readonly_shell(camera.dev, "mod_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"),
-        "ssboot_state": exec_readonly_shell(camera.dev, "ssboot_state", "busybox cat /proc/ssboot/state 2>&1"),
-        "partitions": exec_readonly_shell(camera.dev, "partitions", "busybox cat /proc/partitions 2>&1"),
-    }
+    bnonce = f"{time.monotonic_ns():x}"
+    script_parts: list[str] = []
+    for idx, (_sec_tag, sec_cmd) in enumerate(_READONLY_STATUS_SECTIONS):
+        validate_readonly_command(sec_cmd)
+        b_tok = f"__A7CS_{bnonce}_{idx}__"
+        d_tok = f"__A7CE_{bnonce}_{idx}__"
+        script_parts.append(
+            f'echo "{b_tok}"; {sec_cmd}; a7c_src=$?; echo ""; echo "{d_tok}:$a7c_src"'
+        )
+    batch_cmd = "; ".join(script_parts)
+    validate_readonly_command(batch_cmd)
+
+    try:
+        batch_res = _run_boot_shell(camera.dev, "readonly_status", batch_cmd, timeout=30.0)
+        text = batch_res["output"]
+        parsed: dict[str, dict] = {}
+        pos = 0
+        for idx, (sec_tag, sec_cmd) in enumerate(_READONLY_STATUS_SECTIONS):
+            b_tok = f"__A7CS_{bnonce}_{idx}__"
+            d_tok = f"__A7CE_{bnonce}_{idx}__"
+            b_re = re.compile(r"(?:^|\n)" + re.escape(b_tok) + r"\r?\n")
+            d_re = re.compile(r"\r?\n" + re.escape(d_tok) + r":(\d+)(?=\r?\n|$)")
+            mb = b_re.search(text, pos)
+            if mb is None:
+                raise ValueError(f"Missing section begin token for {sec_tag}")
+            md = d_re.search(text, mb.end())
+            if md is None:
+                raise ValueError(f"Missing section end token for {sec_tag}")
+            parsed[sec_tag] = {
+                "tag": sec_tag,
+                "cmd": sec_cmd,
+                "exit_code": int(md.group(1)),
+                "output": text[mb.end() : md.start()],
+            }
+            pos = md.end()
+        return {
+            "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
+            **parsed,
+        }
+    except (RuntimeError, ValueError):
+        return {
+            "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
+            **{
+                sec_tag: exec_readonly_shell(camera.dev, sec_tag, sec_cmd)
+                for sec_tag, sec_cmd in _READONLY_STATUS_SECTIONS
+            },
+        }
 
 
 def run_session(
@@ -761,7 +1049,7 @@ def run_session(
         except ValueError:
             print("[ERROR] --sd-dir is required for --mode prepare-sd (e.g. --sd-dir F:\\)", file=sys.stderr)
             return 1
-        res = prepare_sd_card(target_sd, lang=lang)
+        res = prepare_sd_card(target_sd, lang=lang, sd_loaded=sd_loaded)
         print(f"[PASS] SD card prepared at {res['sd_root']}:", flush=True)
         for item in res["copied"]:
             print(f"  {item['dest']} ({item['bytes']} B, sha256={item['sha256'][:16]}...)", flush=True)
@@ -862,15 +1150,21 @@ def run_session(
                 for spec, data in boot_loaded:
                     print(f"[a7c-sd-boot] Uploading {spec.camera_dest} ({len(data)} B) + readback verify...", flush=True)
                     info = _upload_and_verify_boot_file(camera, spec.camera_dest, data)
-                    _run_boot_shell(camera.dev, "chmod_art", f"busybox chmod {spec.mode} {spec.camera_dest}")
                     record["uploads"].append(info)
 
                 merged = merge_ld_so_preload(preload_txt).encode("utf-8")
                 print(f"[a7c-sd-boot] Uploading {PRELOAD_PATH} ({len(merged)} B) + readback verify...", flush=True)
                 preload_info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, merged)
-                _run_boot_shell(camera.dev, "chmod_preload", f"busybox chmod 644 {PRELOAD_PATH}")
-                _run_boot_shell(camera.dev, "sync_install", "busybox sync")
                 record["uploads"].append(preload_info)
+
+                chmod_sync_cmd = " && ".join(
+                    [
+                        *(f"busybox chmod {spec.mode} {spec.camera_dest}" for spec, _ in boot_loaded),
+                        f"busybox chmod 644 {PRELOAD_PATH}",
+                        "busybox sync",
+                    ]
+                )
+                _run_boot_shell(camera.dev, "chmod_and_sync_install", chmod_sync_cmd)
                 record["status_after"] = _collect_readonly_status(camera)
                 return
 
@@ -904,8 +1198,9 @@ def run_session(
 
     if os.name == "nt":
         zve10_senser.install("length")
+    had_sony_candidate = _has_sony_service_or_msc_candidate()
     senserShellCommand(driverName="libusb", complete=_on_camera)
-    if not session_entered:
+    if not session_entered and had_sony_candidate:
         time.sleep(3.0)
         senserShellCommand(driverName="libusb", complete=_on_camera)
 
