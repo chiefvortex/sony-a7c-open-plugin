@@ -47,18 +47,47 @@ def load_mod():
     return code, on, off, word_off
 
 
+_RAW_LOAD_MOD = load_mod
+_CACHED_MOD = None
+_UC_CACHE = {}
+_ZERO_SCRATCH = bytes(0x2000)
+_DEFAULT_CHILDREN = struct.pack("<4I", *(0x70000000 + 4 * i for i in range(4)))
+
+
+def load_mod():
+    global _CACHED_MOD
+    if _CACHED_MOD is None:
+        _UC_CACHE.clear()
+        code, on, off, word_off = _RAW_LOAD_MOD()
+        _CACHED_MOD = (bytes(code), on, off, word_off)
+    code_bytes, on, off, word_off = _CACHED_MOD
+    return bytearray(code_bytes), on, off, word_off
+
+
+def _get_uc_for_base(base):
+    if _CACHED_MOD is None:
+        _UC_CACHE.clear()
+    cached = _UC_CACHE.get(base)
+    if cached is None:
+        code, on, off, word_off = load_mod()
+        struct.pack_into("<I", code, word_off, base)
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.mem_map(CODE_BASE, 0x1000)
+        uc.mem_write(CODE_BASE, bytes(code))
+        uc.mem_map(0x50000000, 0x2000)
+        uc.mem_map(STOP, 0x1000)
+        for lib_off in (ROOT_OFF, CHILD_OFF, INST_OFF):
+            uc.mem_map((base + lib_off) & ~0xFFF, 0x1000)
+        cached = (uc, on, off)
+        _UC_CACHE[base] = cached
+    return cached
+
+
 def run_entry(base, entry, wrong_instruction=False, wrong_children=False, start_count=3):
-    code, on, off, word_off = load_mod()
-    struct.pack_into("<I", code, word_off, base)
-    uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-    uc.mem_map(CODE_BASE, 0x1000)
-    uc.mem_write(CODE_BASE, bytes(code))
-    uc.mem_map(0x50000000, 0x2000)
-    uc.mem_map(STOP, 0x1000)
-    for lib_off in (ROOT_OFF, CHILD_OFF, INST_OFF):
-        uc.mem_map((base + lib_off) & ~0xFFF, 0x1000)
+    uc, on, off = _get_uc_for_base(base)
+    uc.mem_write(0x50000000, _ZERO_SCRATCH)
     uc.mem_write(base + INST_OFF, b"\x04\x22" if wrong_instruction else b"\x03\x22")
-    uc.mem_write(base + CHILD_OFF, struct.pack("<4I", *(0x70000000 + 4 * i for i in range(4))))
+    uc.mem_write(base + CHILD_OFF, _DEFAULT_CHILDREN)
     children = base + CHILD_OFF + (4 if wrong_children else 0)
     uc.mem_write(base + ROOT_OFF, struct.pack("<3I", 0x70001000, children, start_count))
     uc.reg_write(UC_ARM_REG_SP, 0x50002000)
