@@ -643,14 +643,30 @@ def verify_a7c_firmware_twice(camera) -> bytes:
 
 
 def _drain_terminal(dev, seconds: float = 0.7) -> bytes:
-    deadline = time.monotonic() + seconds
+    start = time.monotonic()
+    deadline = start + seconds
+    idle_delay = 0.005
+    quiet_since: float | None = None
     buf = bytearray()
     while time.monotonic() < deadline:
+        t0 = time.monotonic()
         chunk = dev.readTerminal()
+        dt = time.monotonic() - t0
         if chunk:
             buf.extend(chunk)
-        if len(buf) > TERMINAL_OUTPUT_LIMIT:
-            raise RuntimeError("Unexpected terminal output volume while draining")
+            if len(buf) > TERMINAL_OUTPUT_LIMIT:
+                raise RuntimeError("Unexpected terminal output volume while draining")
+            idle_delay = 0.005
+            quiet_since = time.monotonic()
+        else:
+            now = time.monotonic()
+            if quiet_since is not None and (now - quiet_since) >= min(0.095, seconds):
+                break
+            if quiet_since is None and (now - start) >= min(0.12, seconds):
+                break
+            if dt < 0.002:
+                time.sleep(min(idle_delay, max(0.0, deadline - time.monotonic())))
+                idle_delay = min(0.025, idle_delay * 1.5)
     return bytes(buf)
 
 
@@ -812,9 +828,54 @@ def run_session(
             time.sleep(0.8)
             _drain_terminal(camera.dev, 0.7)
 
-            kver = exec_readonly_shell(camera.dev, "proc_version", "busybox cat /proc/version")
-            mounts = exec_readonly_shell(camera.dev, "proc_mounts", "busybox cat /proc/mounts")
-            zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", "ls -la /setting/zvc/zvc-boot.sh 2>&1")
+            pre_specs: list[tuple[str, str]] = [
+                ("proc_version", "busybox cat /proc/version"),
+                ("proc_mounts", "busybox cat /proc/mounts"),
+                ("zvc_boot_ls", "ls -la /setting/zvc/zvc-boot.sh 2>&1"),
+            ]
+            if mode == "check-only":
+                pre_specs.append(("partitions", "busybox cat /proc/partitions 2>&1"))
+            pnonce = time.monotonic_ns()
+            pre_parts: list[str] = []
+            for idx, (_ptag, pcmd) in enumerate(pre_specs):
+                validate_readonly_command(pcmd)
+                pre_parts.append(
+                    f'echo "__A7CPB_{pnonce}_{idx}__"; {pcmd}; a7c_prc=$?; '
+                    f'echo ""; echo "__A7CPD_{pnonce}_{idx}__:$a7c_prc"'
+                )
+            pre_batch_cmd = "; ".join(pre_parts)
+            validate_readonly_command(pre_batch_cmd)
+            try:
+                pre_batch = _exec_framed_shell(camera.dev, "preflight_batch", pre_batch_cmd, 30.0)
+                pre_text = pre_batch["output"]
+                pre_map: dict[str, dict] = {}
+                ppos = 0
+                for idx, (ptag, pcmd) in enumerate(pre_specs):
+                    mb = re.compile(rf"(?:^|\n)__A7CPB_{pnonce}_{idx}__\r?\n").search(pre_text, ppos)
+                    if mb is None:
+                        raise ValueError(f"Missing preflight begin marker for {ptag}")
+                    md = re.compile(rf"\r?\n__A7CPD_{pnonce}_{idx}__:(\d+)(?=\r?\n|$)").search(
+                        pre_text, mb.end()
+                    )
+                    if md is None:
+                        raise ValueError(f"Missing preflight end marker for {ptag}")
+                    pre_map[ptag] = {
+                        "tag": ptag,
+                        "cmd": pcmd,
+                        "exit_code": int(md.group(1)),
+                        "output": pre_text[mb.end() : md.start()],
+                    }
+                    ppos = md.end()
+            except (TimeoutError, RuntimeError, ValueError) as exc:
+                if isinstance(exc, RuntimeError) and "Terminal output limit exceeded" in str(exc):
+                    raise
+                pre_map = {
+                    ptag: exec_readonly_shell(camera.dev, ptag, pcmd)
+                    for ptag, pcmd in pre_specs[:3]
+                }
+            kver = pre_map["proc_version"]
+            mounts = pre_map["proc_mounts"]
+            zvc_ls = pre_map["zvc_boot_ls"]
             preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
             preload_txt = (
                 bytes(preload_raw).decode("utf-8", errors="replace")
@@ -846,7 +907,11 @@ def run_session(
                     return
 
             if mode == "check-only":
-                parts = exec_readonly_shell(camera.dev, "partitions", "busybox cat /proc/partitions 2>&1")
+                parts = (
+                    pre_map["partitions"]
+                    if "partitions" in pre_map
+                    else exec_readonly_shell(camera.dev, "partitions", "busybox cat /proc/partitions 2>&1")
+                )
                 record["partitions"] = parts
                 print("[a7c-sd-boot] Preflight PASS: ILCE-7C FW 2.00, Bluetooth /tmp_bt ready, zero third-party conflict.", flush=True)
                 return
@@ -878,14 +943,20 @@ def run_session(
                 cleaned = remove_from_ld_so_preload(preload_txt)
                 if cleaned is None:
                     print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
-                    _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
+                    preload_cmd = f"busybox rm -f {PRELOAD_PATH}"
                 else:
                     info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned.encode("utf-8"))
-                    _run_boot_shell(camera.dev, "chmod_preload", f"busybox chmod 644 {PRELOAD_PATH}")
+                    preload_cmd = f"busybox chmod 644 {PRELOAD_PATH}"
                     record["uploads"].append(info)
                 print(f"[a7c-sd-boot] Removing {BOOT_DIR} and {DISABLE_TMP}...", flush=True)
-                _run_boot_shell(camera.dev, "rm_boot_dir", f"busybox rm -rf {BOOT_DIR} {DISABLE_TMP}")
-                _run_boot_shell(camera.dev, "sync_uninstall", "busybox sync")
+                uninstall_cmds = (
+                    preload_cmd,
+                    f"busybox rm -rf {BOOT_DIR} {DISABLE_TMP}",
+                    "busybox sync",
+                )
+                for sub_cmd in uninstall_cmds:
+                    validate_boot_shell_command(sub_cmd)
+                _run_boot_shell(camera.dev, "uninstall_batch", " && ".join(uninstall_cmds))
                 status_after = _collect_readonly_status(camera)
                 record["status_after"] = status_after
                 ptxt = status_after["ld_so_preload_fc"].get("text") or ""

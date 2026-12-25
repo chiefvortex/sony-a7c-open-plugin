@@ -59,11 +59,19 @@ def pack(elf):
         "expected ARM Thumb entry points",
     )
     refs = []
-    for i, (x,) in enumerate(struct.iter_unpack("<I", code)):
-        for base in BASES:
-            if base <= x < base + 4096:
-                check(x == base, "unexpected literal in a relocation range")
-                refs.append((i * 4, base))
+    unpack_u32 = struct.Struct("<I").unpack_from
+    for base in BASES:
+        hi16 = struct.pack("<H", base >> 16)
+        pos = code.find(hi16)
+        while pos != -1:
+            if (pos & 3) == 2:
+                word_off = pos - 2
+                (x,) = unpack_u32(code, word_off)
+                if base <= x < base + 4096:
+                    check(x == base, "unexpected literal in a relocation range")
+                    refs.append((word_off, base))
+            pos = code.find(hi16, pos + 1)
+    refs.sort()
     check(
         len(refs) == 3 and {v for _, v in refs} == BASES.keys(), "expected 3 unique references"
     )

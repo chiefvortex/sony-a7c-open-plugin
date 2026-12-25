@@ -297,14 +297,30 @@ def verify_a7c_firmware_twice(camera) -> bytes:
 
 
 def _drain_terminal(dev, seconds: float = 0.7) -> bytes:
-    deadline = time.monotonic() + seconds
+    start = time.monotonic()
+    deadline = start + seconds
+    idle_delay = 0.005
+    quiet_since: float | None = None
     buf = bytearray()
     while time.monotonic() < deadline:
+        t0 = time.monotonic()
         chunk = dev.readTerminal()
+        dt = time.monotonic() - t0
         if chunk:
             buf.extend(chunk)
-        if len(buf) > TERMINAL_OUTPUT_LIMIT:
-            raise RuntimeError("Unexpected terminal output volume while draining")
+            if len(buf) > TERMINAL_OUTPUT_LIMIT:
+                raise RuntimeError("Unexpected terminal output volume while draining")
+            idle_delay = 0.005
+            quiet_since = time.monotonic()
+        else:
+            now = time.monotonic()
+            if quiet_since is not None and (now - quiet_since) >= min(0.095, seconds):
+                break
+            if quiet_since is None and (now - start) >= min(0.12, seconds):
+                break
+            if dt < 0.002:
+                time.sleep(min(idle_delay, max(0.0, deadline - time.monotonic())))
+                idle_delay = min(0.025, idle_delay * 1.5)
     return bytes(buf)
 
 
@@ -480,20 +496,53 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
                 return
 
             if mode == "status":
-                record["status"] = {
-                    "im_pid": exec_readonly_shell(camera.dev, "im_pid", "pidof im.elf"),
-                    "modules": exec_readonly_shell(camera.dev, "modules", "busybox cat /proc/modules"),
-                    "tmp_bt": exec_readonly_shell(
-                        camera.dev, "tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"
-                    ),
-                    "mod_loader_log": exec_readonly_shell(
-                        camera.dev, "mod_loader_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"
-                    ),
-                    "look_picker_log": exec_readonly_shell(
-                        camera.dev, "look_picker_log", "busybox cat /tmp_bt/mods/look_picker.log 2>&1"
-                    ),
-                    "zvc_stat": exec_readonly_shell(camera.dev, "zvc_stat", "/tmp_bt/zvc_ctl stat 2>&1"),
-                }
+                status_specs = (
+                    ("im_pid", "pidof im.elf"),
+                    ("modules", "busybox cat /proc/modules"),
+                    ("tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"),
+                    ("mod_loader_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"),
+                    ("look_picker_log", "busybox cat /tmp_bt/mods/look_picker.log 2>&1"),
+                    ("zvc_stat", "/tmp_bt/zvc_ctl stat 2>&1"),
+                )
+                snonce = time.monotonic_ns()
+                status_parts: list[str] = []
+                for idx, (_stag, scmd) in enumerate(status_specs):
+                    validate_readonly_command(scmd)
+                    status_parts.append(
+                        f'echo "__A7CSB_{snonce}_{idx}__"; {scmd}; a7c_src=$?; '
+                        f'echo ""; echo "__A7CSD_{snonce}_{idx}__:$a7c_src"'
+                    )
+                status_batch_cmd = "; ".join(status_parts)
+                validate_readonly_command(status_batch_cmd)
+                try:
+                    sbatch = _exec_framed_shell(camera.dev, "status_batch", status_batch_cmd, 30.0)
+                    stext = sbatch["output"]
+                    smap: dict[str, dict] = {}
+                    spos = 0
+                    for idx, (stag, scmd) in enumerate(status_specs):
+                        mb = re.compile(rf"(?:^|\n)__A7CSB_{snonce}_{idx}__\r?\n").search(stext, spos)
+                        if mb is None:
+                            raise ValueError(f"Missing status begin marker for {stag}")
+                        md = re.compile(rf"\r?\n__A7CSD_{snonce}_{idx}__:(\d+)(?=\r?\n|$)").search(
+                            stext, mb.end()
+                        )
+                        if md is None:
+                            raise ValueError(f"Missing status end marker for {stag}")
+                        smap[stag] = {
+                            "tag": stag,
+                            "cmd": scmd,
+                            "exit_code": int(md.group(1)),
+                            "output": stext[mb.end() : md.start()],
+                        }
+                        spos = md.end()
+                    record["status"] = smap
+                except (TimeoutError, RuntimeError, ValueError) as exc:
+                    if isinstance(exc, RuntimeError) and "Terminal output limit exceeded" in str(exc):
+                        raise
+                    record["status"] = {
+                        stag: exec_readonly_shell(camera.dev, stag, scmd)
+                        for stag, scmd in status_specs
+                    }
                 return
 
             print("[a7c-beta] Creating /tmp_bt/mlv2 and /tmp_bt/mods...", flush=True)
