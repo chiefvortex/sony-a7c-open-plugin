@@ -22,6 +22,10 @@ import re
 import struct
 import sys
 import zlib
+from array import array
+from bisect import bisect_right
+from collections.abc import Iterable
+from itertools import accumulate
 from pathlib import Path
 
 SCHEMA = "zve10-look/1"
@@ -248,20 +252,131 @@ def _solve_3x3(A: list[list[float]], b: list[float]) -> list[float]:
     return [m[r][3] for r in range(3)]
 
 
-def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[float, float, float]]]:
-    size = 0
-    dmin = [0.0, 0.0, 0.0]
-    dmax = [1.0, 1.0, 1.0]
-    title = None
-    entries: list[tuple[float, float, float]] = []
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        toks = line.split()
+_HEADER_CHUNK_BYTES = 2048
+_BODY_CHUNK_BYTES = 65536
+_ASCII_FLOAT_START = "0123456789+-."
+_DIGIT_NORM = bytes.maketrans(b"123456789", b"000000000")
+_NORM_FLOAT_PAT = rb"[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?0+)?"
+_SINGLE_NORM_ROW_RE = re.compile(
+    rb"[ \t]*" + _NORM_FLOAT_PAT + rb"(?:[ \t]+" + _NORM_FLOAT_PAT + rb"){2}[ \t]*\r?\n"
+)
+_NON_CLEAN_NORM_RE = re.compile(
+    rb"^(?![ \t]*" + _NORM_FLOAT_PAT + rb"(?:[ \t]+" + _NORM_FLOAT_PAT + rb"){2}[ \t]*\r?$)",
+    re.MULTILINE,
+)
+
+
+class _LazyCubeEntries:
+    """Indexable 3D .cube row store that lazily parses clean byte chunks on first access."""
+
+    __slots__ = (
+        "_data",
+        "_chunks",
+        "_ends",
+        "_len",
+        "_cache",
+        "_chunk_offs",
+        "_fallback",
+        "_has_byte_chunks",
+    )
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._chunks: list[tuple[int, int, int]] = []
+        self._ends: list[int] = []
+        self._len = 0
+        self._cache: dict[int, tuple[float, float, float]] = {}
+        self._chunk_offs: dict[int, array] = {}
+        self._fallback = array("d")
+        self._has_byte_chunks = False
+
+    def _append_clean_span(self, start: int, end_no_nl: int, count: int, stride: int) -> None:
+        if count > 0:
+            self._has_byte_chunks = True
+            if stride > 0:
+                self._chunks.append((1, start, stride))
+            else:
+                self._chunks.append((2, start, end_no_nl))
+            self._len += count
+            self._ends.append(self._len)
+
+    def _append_parsed_rows(self, rows: list[tuple[float, float, float]]) -> None:
+        if rows:
+            fb_start = len(self._fallback)
+            for r, g, b in rows:
+                self._fallback.append(r)
+                self._fallback.append(g)
+                self._fallback.append(b)
+            self._chunks.append((0, fb_start, 0))
+            self._len += len(rows)
+            self._ends.append(self._len)
+
+    def __len__(self) -> int:
+        return self._len
+
+    def __iter__(self):
+        for i in range(self._len):
+            yield self[i]
+
+    def __getitem__(self, idx: int) -> tuple[float, float, float]:
+        if idx < 0:
+            idx += self._len
+        if idx < 0 or idx >= self._len:
+            raise IndexError("cube entry index out of range")
+        cached = self._cache.get(idx)
+        if cached is not None:
+            return cached
+        ci = bisect_right(self._ends, idx)
+        base = self._ends[ci - 1] if ci else 0
+        loc = idx - base
+        kind, a, b = self._chunks[ci]
+        if kind == 1:
+            ls = a + loc * b
+            ta, tb, tc_tok = self._data[ls : ls + b - 1].split()
+            val = (float(ta), float(tb), float(tc_tok))
+        elif kind == 2:
+            offs = self._chunk_offs.get(ci)
+            if offs is None:
+                tc = "I" if b < 0x1_0000_0000 else "Q"
+                offs = array(tc, accumulate(map(len, self._data[a:b].split(b"\n")), initial=a))
+                self._chunk_offs[ci] = offs
+            ls = offs[loc] + loc
+            le = offs[loc + 1] + loc
+            ta, tb, tc_tok = self._data[ls:le].split()
+            val = (float(ta), float(tb), float(tc_tok))
+        else:
+            fi = a + loc * 3
+            fb = self._fallback
+            val = (fb[fi], fb[fi + 1], fb[fi + 2])
+        self._cache[idx] = val
+        return val
+
+
+def _parse_cube_lines(
+    lines: Iterable[str],
+    size: int,
+    dmin: list[float],
+    dmax: list[float],
+    out_entries: list[tuple[float, float, float]],
+) -> int:
+    for raw in lines:
+        if "#" not in raw:
+            toks = raw.split()
+            if not toks:
+                continue
+            if len(toks) == 3 and toks[0][0] in _ASCII_FLOAT_START:
+                try:
+                    out_entries.append((float(toks[0]), float(toks[1]), float(toks[2])))
+                except ValueError:
+                    pass
+                continue
+        else:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            toks = line.split()
         head = toks[0].upper()
         if head == "TITLE":
-            title = line[5:].strip().strip('"')
             continue
         if head == "LUT_3D_SIZE":
             size = int(toks[1])
@@ -269,17 +384,120 @@ def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[flo
         if head == "LUT_1D_SIZE":
             raise ValueError("1D .cube LUTs are not supported; please export a 3D .cube LUT")
         if head == "DOMAIN_MIN" and len(toks) == 4:
-            dmin = [float(toks[1]), float(toks[2]), float(toks[3])]
+            dmin[:] = [float(toks[1]), float(toks[2]), float(toks[3])]
             continue
         if head == "DOMAIN_MAX" and len(toks) == 4:
-            dmax = [float(toks[1]), float(toks[2]), float(toks[3])]
+            dmax[:] = [float(toks[1]), float(toks[2]), float(toks[3])]
             continue
         if len(toks) == 3:
             try:
-                entries.append((float(toks[0]), float(toks[1]), float(toks[2])))
-                continue
+                out_entries.append((float(toks[0]), float(toks[1]), float(toks[2])))
             except ValueError:
                 pass
+    return size
+
+
+def _clean_chunk_span(data: bytes, start: int, end: int) -> tuple[int, int, int] | None:
+    if end <= start or (start > 0 and data[start - 1] != 10):
+        return None
+    if end < len(data) and data[end - 1] != 10:
+        return None
+    if data.find(b"#", start, end) != -1:
+        return None
+    norm = data[start:end].translate(_DIGIT_NORM)
+    if data[end - 1] == 10:
+        nl = norm.find(b"\n")
+        stride = nl + 1
+        if (end - start) % stride == 0:
+            proto = norm[:stride]
+            if _SINGLE_NORM_ROW_RE.fullmatch(proto) is not None:
+                cnt = norm.count(proto)
+                if cnt * stride == end - start:
+                    return end - 1, cnt, stride
+        s = norm[:-1]
+        if not s:
+            return None
+        while b"00" in s:
+            s = s.replace(b"00", b"0")
+        s_ns = s[1:] if s[:3] in (b"-0.", b"+0.") else s
+        s_ns = (
+            s_ns.replace(b"\n-0.", b"\n0.")
+            .replace(b" -0.", b" 0.")
+            .replace(b"\n+0.", b"\n0.")
+            .replace(b" +0.", b" 0.")
+        )
+        if s_ns.endswith(b"0.0 0.0 0.0"):
+            n_lf = s_ns.count(b"0.0 0.0 0.0\n")
+            if n_lf * 12 + 11 == len(s_ns):
+                return end - 1, n_lf + 1, 0
+        elif s_ns.endswith(b"0.0 0.0 0.0\r"):
+            n_crlf = s_ns.count(b"0.0 0.0 0.0\r\n")
+            if n_crlf * 13 + 12 == len(s_ns):
+                return end - 1, n_crlf + 1, 0
+        if _NON_CLEAN_NORM_RE.search(s) is not None:
+            return None
+        return end - 1, norm.count(b"\n"), 0
+    while b"00" in norm:
+        norm = norm.replace(b"00", b"0")
+    if _NON_CLEAN_NORM_RE.search(norm) is not None:
+        return None
+    return end, norm.count(b"\n") + 1, 0
+
+
+def _parse_cube_bytes(data: bytes) -> tuple[int, list[float], list[float], _LazyCubeEntries]:
+    size = 0
+    dmin = [0.0, 0.0, 0.0]
+    dmax = [1.0, 1.0, 1.0]
+    entries = _LazyCubeEntries(data)
+    n = len(data)
+    pos = 0
+    first_chunk = True
+    while pos < n:
+        step = _HEADER_CHUNK_BYTES if first_chunk else _BODY_CHUNK_BYTES
+        first_chunk = False
+        target = pos + step
+        if target >= n:
+            end = n
+        else:
+            nl = data.find(b"\n", target)
+            if nl != -1 and nl - target <= _BODY_CHUNK_BYTES:
+                end = nl + 1
+            else:
+                cr = data.find(b"\r", target)
+                if cr != -1 and (nl == -1 or cr < nl):
+                    end = cr + 2 if (cr + 1 < n and data[cr + 1] == 10) else cr + 1
+                elif nl != -1:
+                    end = nl + 1
+                else:
+                    end = n
+        clean = _clean_chunk_span(data, pos, end)
+        if clean is not None:
+            end_no_nl, count, stride = clean
+            entries._append_clean_span(pos, end_no_nl, count, stride)
+        else:
+            fallback_rows: list[tuple[float, float, float]] = []
+            chunk_lines = data[pos:end].decode("utf-8", errors="replace").splitlines()
+            size = _parse_cube_lines(chunk_lines, size, dmin, dmax, fallback_rows)
+            entries._append_parsed_rows(fallback_rows)
+        pos = end
+
+    if not entries._has_byte_chunks:
+        entries._data = b""
+    if size < 2:
+        raise ValueError("Missing or invalid LUT_3D_SIZE in .cube file")
+    if len(entries) != size * size * size:
+        raise ValueError(f".cube entry count {len(entries)} != {size}^3 ({size**3})")
+    return size, dmin, dmax, entries
+
+
+def parse_cube(
+    text: str | Iterable[str],
+) -> tuple[int, list[float], list[float], list[tuple[float, float, float]]]:
+    dmin = [0.0, 0.0, 0.0]
+    dmax = [1.0, 1.0, 1.0]
+    entries: list[tuple[float, float, float]] = []
+    lines = text.splitlines() if isinstance(text, str) else text
+    size = _parse_cube_lines(lines, 0, dmin, dmax, entries)
     if size < 2:
         raise ValueError("Missing or invalid LUT_3D_SIZE in .cube file")
     if len(entries) != size * size * size:
@@ -349,7 +567,7 @@ def _ycbcr_to_srgb(y: float, cb: float, cr: float) -> tuple[float, float, float]
 
 
 def convert_cube_to_recipe(cube_path: Path, look_id: str | None = None, name: str | None = None) -> dict:
-    size, dmin, dmax, entries = parse_cube(cube_path.read_text(encoding="utf-8", errors="replace"))
+    size, dmin, dmax, entries = _parse_cube_bytes(cube_path.read_bytes())
     stem = cube_path.stem
     if not look_id:
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", stem).strip("-").lower() or "cube-look"
