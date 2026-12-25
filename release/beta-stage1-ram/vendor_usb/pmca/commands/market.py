@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 
@@ -8,10 +9,17 @@ def marketCommand(token):
  devices = marketclient.getDevices(token)
  print('%d devices found\n' % len(devices))
 
+ uniqueNames = list(dict.fromkeys(device.name for device in devices))
+ futures = None
+ if len(uniqueNames) > 1:
+  with ThreadPoolExecutor(max_workers=4) as executor:
+   futures = {name: executor.submit(lambda n: list(marketclient.getApps(n)), name) for name in uniqueNames}
+
  apps = []
  for device in devices:
   print('%s (%s)' % (device.name, device.serial))
-  for app in marketclient.getApps(device.name):
+  deviceApps = futures[device.name].result() if futures is not None else marketclient.getApps(device.name)
+  for app in deviceApps:
    if not app.price:
     apps.append((device.deviceid, app.id))
     print(' [%2d] %s' % (len(apps), app.name))
