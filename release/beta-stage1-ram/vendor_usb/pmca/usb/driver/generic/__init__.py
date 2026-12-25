@@ -72,12 +72,27 @@ class GenericUsbDriver(BaseUsbDriver):
 
  def __init__(self, backend):
   self.backend = backend
-  self.epIn = list(self._findEndpoints(self.USB_ENDPOINT_TYPE_BULK, self.USB_ENDPOINT_IN))
-  if not self.epIn:
+  self._idCache = None
+  epIn = []
+  epOut = []
+  bulk = self.USB_ENDPOINT_TYPE_BULK
+  mask = self.USB_ENDPOINT_MASK
+  dirIn = self.USB_ENDPOINT_IN
+  dirOut = self.USB_ENDPOINT_OUT
+  for ep in backend.getEndpoints():
+   if ep.bmAttributes == bulk:
+    addr = ep.bEndpointAddress
+    direction = addr & mask
+    if direction == dirIn:
+     epIn.append(addr)
+    elif direction == dirOut:
+     epOut.append(addr)
+  if not epIn:
    raise Exception('No in endpoint found')
-  self.epOut = list(self._findEndpoints(self.USB_ENDPOINT_TYPE_BULK, self.USB_ENDPOINT_OUT))
-  if not self.epOut:
+  if not epOut:
    raise Exception('No out endpoint found')
+  self.epIn = epIn
+  self.epOut = epOut
 
  def _findEndpoints(self, type, direction):
   for ep in self.backend.getEndpoints():
@@ -85,10 +100,15 @@ class GenericUsbDriver(BaseUsbDriver):
     yield ep.bEndpointAddress
 
  def reset(self):
+  self._idCache = None
   self.backend.reset()
 
  def getId(self):
-  return self.backend.getId()
+  cached = getattr(self, '_idCache', None)
+  if cached is None:
+   cached = self.backend.getId()
+   self._idCache = cached
+  return cached
 
  def read(self, length, ep=0, timeout=None):
   return self.backend.read(self.epIn[ep], length, timeout)
