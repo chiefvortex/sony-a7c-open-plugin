@@ -694,6 +694,7 @@
 
     document.querySelectorAll(".slot-btn").forEach((btn) => {
       btn.onclick = () => {
+        if (app.slotPrefix === btn.dataset.slot && btn.classList && btn.classList.contains("active")) return;
         document.querySelectorAll(".slot-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         app.slotPrefix = btn.dataset.slot;
@@ -701,11 +702,27 @@
       };
     });
 
+    let waveDragRect = null;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("resize", () => { waveDragRect = null; });
+      window.addEventListener("scroll", () => { waveDragRect = null; }, true);
+    }
+
     const pickWavePos = (evt) => {
-      if (!app.mono || !app.mono.length) return;
-      const rect = $("wave").getBoundingClientRect();
+      if (!evt || evt.type !== "mousemove" || !app.dragging) waveDragRect = null;
+      if (!evt || !app.mono || !app.mono.length) return;
+      const maxStart = Number($("rng-start").max);
+      if (!(maxStart >= 0) || (!(maxStart > 0) && app.startMs === 0)) return;
+      const rect = (evt && evt.type === "mousemove" && app.dragging && waveDragRect && waveDragRect.width > 0)
+        ? waveDragRect
+        : (waveDragRect = $("wave").getBoundingClientRect());
+      if (!(rect && rect.width > 0 && Number.isFinite(rect.width) && Number.isFinite(rect.left)) || !Number.isFinite(evt.clientX) || !(app.srcRate > 0)) {
+        waveDragRect = null;
+        return;
+      }
       const ratio = Math.max(0, Math.min(1, (evt.clientX - rect.left) / rect.width));
       const totalMs = (app.mono.length * 1000) / app.srcRate;
+      if (Math.max(0, Math.min(maxStart, Math.round(ratio * totalMs))) === app.startMs) return;
       app.startMs = Math.max(0, Math.min(Number($("rng-start").max), Math.round(ratio * totalMs)));
       $("rng-start").value = app.startMs;
       $("lbl-start").textContent = `${app.startMs} ms`;
