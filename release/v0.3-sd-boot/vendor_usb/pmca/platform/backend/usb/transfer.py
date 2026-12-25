@@ -1,6 +1,7 @@
 import select
 import signal
 import threading
+import time
 
 from ....util import *
 
@@ -61,8 +62,15 @@ def usb_transfer_socket(transfer, conn):
 
  rxBuf = b''
  txBuf = b''
+ idleTimeout = 0
  while True:
-  ready = select.select([conn], [conn], [], 0) if not closed.isSet() else ([], [], [])
+  if not closed.isSet():
+   wlist = [conn] if rxBuf != b'' else []
+   ready = select.select([conn], wlist, [], idleTimeout)
+  else:
+   if idleTimeout > 0:
+    time.sleep(idleTimeout)
+   ready = ([], [], [])
 
   # Write to socket
   if not closed.isSet() and rxBuf != b'' and ready[1]:
@@ -111,6 +119,10 @@ def usb_transfer_socket(transfer, conn):
   txBuf = txBuf[txSize:]
   if rxSize > 0:
    rxBuf = data
+  if rxSize == 0 and txSize == 0:
+   idleTimeout = 0.005 if idleTimeout == 0 else min(0.025, idleTimeout * 2)
+  else:
+   idleTimeout = 0
 
  if interruptible:
   signal.signal(signal.SIGINT, oldHandler)

@@ -1,5 +1,6 @@
 import binascii
 import io
+import re
 from xml.dom import minidom
 
 from .backend import *
@@ -20,7 +21,9 @@ class AndroidInterface:
   xmlFile = dataDir + '/system/packages.xml'
   xmlData = io.BytesIO()
   self.backend.readFile(xmlFile, xmlData)
-  xmlData = self.patchXml(xmlData.getvalue(), apk.getPackageName(), apk.getCert())
+  rawXml = xmlData.getvalue()
+  occupied = {int(m) for m in re.findall(br'(?:^|[/\'"\s])app-(\d+)\.apk(?=$|[\'"\s<>])', rawXml)}
+  xmlData = self.patchXml(rawXml, apk.getPackageName(), apk.getCert())
   if xmlData:
    self.backend.writeFile(xmlFile, io.BytesIO(xmlData))
    commitBackup = True
@@ -28,6 +31,8 @@ class AndroidInterface:
   # Write apk
   i = 0
   while True:
+   while i in occupied:
+    i += 1
    path = '%s/app/app-%d.apk' % (dataDir, i)
    try:
     self.backend.readFile(path, io.BytesIO())

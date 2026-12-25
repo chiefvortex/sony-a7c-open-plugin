@@ -47,17 +47,32 @@ class Struct(object):
  def __init__(self, name, fields, byteorder=LITTLE_ENDIAN):
   self.tuple = namedtuple(name, (n for n, fmt in fields if not isinstance(fmt, int)))
   self.format = byteorder + ''.join(self.PADDING % fmt if isinstance(fmt, int) else fmt for n, fmt in fields)
-  self.size = struct.calcsize(self.format)
+  self._struct = struct.Struct(self.format)
+  self._unpack_from = self._struct.unpack_from
+  self._pack = self._struct.pack
+  self._make = self.tuple._make
+  self.size = self._struct.size
 
  def unpack(self, data, offset = 0):
-  if isinstance(data, bytes):
-   data = data[offset:offset+self.size]
+  if offset >= 0:
+   try:
+    return self._make(self._unpack_from(data, offset))
+   except struct.error:
+    return None
+   except TypeError:
+    data.seek(offset)
+    data = data.read(self.size)
+    if len(data) < self.size:
+     return None
+    return self._make(self._unpack_from(data))
+  if isinstance(data, (bytes, bytearray, memoryview)):
+   data = bytes(data)[offset:offset+self.size] if isinstance(data, memoryview) else data[offset:offset+self.size]
   else:
    data.seek(offset)
    data = data.read(self.size)
   if len(data) < self.size:
    return None
-  return self.tuple._make(struct.unpack_from(self.format, data))
+  return self._make(self._unpack_from(data))
 
  def pack(self, **kwargs):
-  return struct.pack(self.format, *self.tuple(**kwargs))
+  return self._pack(*self.tuple(**kwargs))

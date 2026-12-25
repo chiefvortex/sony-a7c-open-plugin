@@ -4,6 +4,7 @@ from collections import namedtuple
 import json
 import select
 import socket
+import time
 
 from ..usb.sony import *
 from .. import xpd
@@ -69,26 +70,35 @@ def install(dev, host, port, xpdData, statusFunc=None):
      dev.sendSslData(connectionId, resp)
     else:
      dev.sendSslEnd(connectionId)
+     sock.close()
+     sock = None
 
   # Receive the next message from the camera
   message = dev.receive()
   if message is None:
    # Nothing received, let's wait
+   if sock is not None:
+    select.select([sock], [], [], 0.02)
+   else:
+    time.sleep(0.02)
    continue
 
   if isinstance(message, SslStartMessage):
    # The camera wants us to open an SSL socket
+   if sock is not None:
+    sock.close()
    connectionId = message.connectionId
    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
    # Ignoring message.host
    sock.connect((host, port))
   elif isinstance(message, SslSendDataMessage) and sock and message.connectionId == connectionId:
    # The camera wants to send data over the socket
-   sock.send(message.data)
-  elif isinstance(message, SslEndMessage) and sock and message.connectionId == connectionId:
+   sock.sendall(message.data)
+  elif isinstance(message, SslEndMessage):
    # The camera wants to close the socket
-   sock.close()
-   sock = None
+   if sock and message.connectionId == connectionId:
+    sock.close()
+    sock = None
   elif isinstance(message, RequestMessage):
    # The camera sends a REST message
    request = _parseRequest(message.data)
@@ -99,6 +109,9 @@ def install(dev, host, port, xpdData, statusFunc=None):
      statusFunc(status)
    elif request.url == '/task/complete':
     # The camera completed the task, let's stop this loop
+    if sock is not None:
+     sock.close()
+     sock = None
     result = _parseResult(request.data)
     dev.sendEnd()
     return result
