@@ -47,6 +47,9 @@ class STORAGE_DEVICE_NUMBER(Structure):
   ('PartitionNumber', ULONG),
  ]
 
+_CDB16 = c_ubyte * 16
+_UBYTE1 = c_ubyte * 1
+
 
 class MscContext(BaseUsbContext):
  def __init__(self):
@@ -101,10 +104,10 @@ class _MscDriver(BaseMscDriver):
   sptd = SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER(sptd = SCSI_PASS_THROUGH_DIRECT(
    Length = sizeof(SCSI_PASS_THROUGH_DIRECT),
    DataIn = direction,
-   DataTransferLength = sizeof(data) if data else 0,
-   DataBuffer = cast(data, c_void_p),
+   DataTransferLength = data[1] if isinstance(data, tuple) else (sizeof(data) if data else 0),
+   DataBuffer = cast(data[0] if isinstance(data, tuple) else data, c_void_p),
    CdbLength = len(command),
-   Cdb = (c_ubyte * 16).from_buffer_copy(command.ljust(16, b'\0')),
+   Cdb = _CDB16.from_buffer_copy(command if len(command) >= 16 else (command if isinstance(command, (bytes, bytearray)) else bytes(command)).ljust(16, b'\0')),
    TimeOutValue = 5,
    SenseInfoLength = SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER.ucSenseBuf.size,
    SenseInfoOffset = SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER.ucSenseBuf.offset,
@@ -123,8 +126,22 @@ class _MscDriver(BaseMscDriver):
   return self._sendScsiCommand(command, SCSI_IOCTL_DATA_UNSPECIFIED, None)
 
  def sendWriteCommand(self, command, data):
-  buffer = (c_ubyte * len(data)).from_buffer_copy(data)
-  return self._sendScsiCommand(command, SCSI_IOCTL_DATA_OUT, buffer)
+  if isinstance(data, bytes):
+   n = len(data)
+   return self._sendScsiCommand(command, SCSI_IOCTL_DATA_OUT, (c_char_p(data), n) if n else None)
+  mv = memoryview(data)
+  n = mv.nbytes
+  if not n:
+   return self._sendScsiCommand(command, SCSI_IOCTL_DATA_OUT, None)
+  if not mv.readonly and mv.c_contiguous:
+   cBuf = _UBYTE1.from_buffer(mv)
+   try:
+    return self._sendScsiCommand(command, SCSI_IOCTL_DATA_OUT, (cBuf, n))
+   finally:
+    if isinstance(getattr(cBuf, '_objects', None), dict):
+     cBuf._objects.clear()
+  raw = mv.tobytes()
+  return self._sendScsiCommand(command, SCSI_IOCTL_DATA_OUT, (c_char_p(raw), len(raw)))
 
  def sendReadCommand(self, command, size):
   buffer = (c_ubyte * size)()
