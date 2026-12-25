@@ -449,7 +449,22 @@
       ctx.stroke();
     }
 
-    async function rebuildBin() {
+    // Sliders fire faster than an encode finishes: run one at a time, then once more
+    // with the latest settings if anything changed meanwhile.
+    let rebuildRun = null, rebuildDirty = false;
+    function rebuildBin() {
+      rebuildDirty = true;
+      if (!rebuildRun) {
+        rebuildRun = (async () => {
+          try {
+            while (rebuildDirty) { rebuildDirty = false; await rebuildBinNow(); }
+          } finally { rebuildRun = null; }
+        })();
+      }
+      return rebuildRun;
+    }
+
+    async function rebuildBinNow() {
       drawWaveform();
       if (!app.mono || !app.mono.length) return;
 
@@ -550,6 +565,7 @@
               else if (rec > 32767) rec = 32767;
               const d = target - rec;
               err += d * d;
+              if (err >= bestErr) break; // already no better than the best candidate
               cand[1 + j] = q & 0xff;
               p = rec;
             }
