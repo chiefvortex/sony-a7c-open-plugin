@@ -3,35 +3,36 @@
 import struct
 from collections import namedtuple
 
-def parse32le(data):
- return struct.unpack('<I', data)[0]
+_U32LE = struct.Struct('<I')
+_U32BE = struct.Struct('>I')
+_U16LE = struct.Struct('<H')
+_U16BE = struct.Struct('>H')
+_U8 = struct.Struct('B')
 
-def dump32le(value):
- return struct.pack('<I', value)
+def parse32le(data, _unpack=_U32LE.unpack):
+ return _unpack(data)[0]
 
-def parse32be(data):
- return struct.unpack('>I', data)[0]
+dump32le = _U32LE.pack
 
-def dump32be(value):
- return struct.pack('>I', value)
+def parse32be(data, _unpack=_U32BE.unpack):
+ return _unpack(data)[0]
 
-def parse16le(data):
- return struct.unpack('<H', data)[0]
+dump32be = _U32BE.pack
 
-def dump16le(value):
- return struct.pack('<H', value)
+def parse16le(data, _unpack=_U16LE.unpack):
+ return _unpack(data)[0]
 
-def parse16be(data):
- return struct.unpack('>H', data)[0]
+dump16le = _U16LE.pack
 
-def dump16be(value):
- return struct.pack('>H', value)
+def parse16be(data, _unpack=_U16BE.unpack):
+ return _unpack(data)[0]
 
-def parse8(data):
- return struct.unpack('B', data)[0]
+dump16be = _U16BE.pack
 
-def dump8(value):
- return struct.pack('B', value)
+def parse8(data, _unpack=_U8.unpack):
+ return _unpack(data)[0]
+
+dump8 = _U8.pack
 
 class Struct(object):
  LITTLE_ENDIAN = '<'
