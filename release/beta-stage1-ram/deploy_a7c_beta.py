@@ -319,25 +319,38 @@ def _exec_framed_shell(dev, tag: str, cmd: str, timeout: float) -> dict:
     dev.writeTerminal(framed.encode("ascii"))
     deadline = time.monotonic() + timeout
     raw = bytearray()
-    begin_re = re.compile(rb"(?:^|\n)" + re.escape(begin_tok.encode("ascii")) + rb"\r?\n")
-    done_re = re.compile(rb"(?:^|\n)" + re.escape(done_tok.encode("ascii")) + rb":(\d+)\r?(?:\n|$)")
+    begin_bytes = begin_tok.encode("ascii")
+    done_bytes = done_tok.encode("ascii")
+    begin_re = re.compile(rb"(?:^|\n)" + re.escape(begin_bytes) + rb"\r?\n")
+    done_re = re.compile(rb"(?:^|\n)" + re.escape(done_bytes) + rb":(\d+)\r?(?:\n|$)")
+    begin_overlap = len(begin_bytes) + 16
+    done_overlap = len(done_bytes) + 64
+    m_begin = None
+    scan_pos = 0
     while time.monotonic() < deadline:
         chunk = dev.readTerminal()
         if chunk:
             raw.extend(chunk)
         if len(raw) > TERMINAL_OUTPUT_LIMIT:
             raise RuntimeError(f"Terminal output limit exceeded for {tag}")
-        m_begin = begin_re.search(bytes(raw))
-        if m_begin:
-            m_end = done_re.search(bytes(raw), m_begin.end())
-            if m_end:
-                body = bytes(raw[m_begin.end() : m_end.start()]).decode("utf-8", errors="replace")
-                return {
-                    "tag": tag,
-                    "cmd": cmd,
-                    "exit_code": int(m_end.group(1)),
-                    "output": body.replace("\r\n", "\n"),
-                }
+        if not chunk:
+            continue
+        if m_begin is None:
+            m_begin = begin_re.search(raw, max(0, scan_pos - begin_overlap))
+            if m_begin is None:
+                scan_pos = len(raw)
+                continue
+            scan_pos = m_begin.end()
+        m_end = done_re.search(raw, max(m_begin.end(), scan_pos - done_overlap))
+        if m_end:
+            body = bytes(raw[m_begin.end() : m_end.start()]).decode("utf-8", errors="replace")
+            return {
+                "tag": tag,
+                "cmd": cmd,
+                "exit_code": int(m_end.group(1)),
+                "output": body.replace("\r\n", "\n"),
+            }
+        scan_pos = len(raw)
     raise TimeoutError(f"Timed out waiting for shell frame: {tag}")
 
 
