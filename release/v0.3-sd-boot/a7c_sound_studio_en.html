@@ -527,22 +527,36 @@
 
         let bestErr = Infinity;
         let bestPrev = prev;
+        let min0 = 32767, max0 = -32768, min1 = 65536, max1 = -65536, tp = prev;
+        for (let j = 0; j < SAMPLES_PER_FRAME; j++) {
+          const s = pcm16[base + j], d1 = s - (((tp * 15) / 16) | 0);
+          if (s < min0) min0 = s;
+          if (s > max0) max0 = s;
+          if (d1 < min1) min1 = d1;
+          if (d1 > max1) max1 = d1;
+          tp = s;
+        }
         for (let mode = 0; mode <= 1; mode++) {
-          for (let sh = 0; sh <= 8; sh++) {
+          const mode0 = mode === 0, mn = mode0 ? min0 : min1, mx = mode0 ? max0 : max1;
+          const u = mx > 0 ? (((mx - 1) / 127) | 0) : 0, v = mn < 0 ? ((-mn - 1) >> 7) : 0;
+          const shT = Math.min(8, 32 - Math.clz32(u > v ? u : v)), s1 = shT - 1;
+          const shLo = (s1 >= 0 && mx <= ((mode0 ? 133 : 145) << s1) && mn >= -((mode0 ? 134 : 146) << s1)) ? s1 : shT;
+          const shHi = mode0 || shT === 0 ? shT : 8;
+          for (let sh = shLo; sh <= shHi; sh++) {
+            if (bestErr === 0) break;
+            const half = sh > 0 ? (1 << (sh - 1)) : 0;
+            if (sh > shT && max0 + half <= 32767 && min0 - half >= -32768 && bestErr <= (1 << (2 * sh - 4))) break;
+            const lim = bestErr < 0x7fffffff ? (bestErr | 0) : 0x7fffffff;
             let p = prev;
             let err = 0;
             cand[0] = (mode << 4) | sh;
-            const half = sh > 0 ? (1 << (sh - 1)) : 0;
             for (let j = 0; j < SAMPLES_PER_FRAME; j++) {
+              if (err >= lim) break;
               const target = pcm16[base + j];
-              const pred = mode === 0 ? 0 : Math.trunc((p * 15) / 16);
+              const pred = mode0 ? 0 : (((p * 15) / 16) | 0);
               const diff = target - pred;
-              let q;
-              if (sh === 0) {
-                q = diff;
-              } else {
-                q = diff >= 0 ? ((diff + half) >> sh) : -((-diff + half) >> sh);
-              }
+              const sgn = diff >> 31;
+              let q = ((((diff ^ sgn) - sgn + half) >> sh) ^ sgn) - sgn;
               if (q < -128) q = -128;
               else if (q > 127) q = 127;
               let rec = pred + (q << sh);
