@@ -702,20 +702,28 @@ def _run_boot_shell(dev, tag: str, cmd: str, timeout: float = 60.0) -> dict:
 
 def _upload_and_verify_boot_file(camera, dest: str, data: bytes) -> dict:
     validate_boot_dest(dest)
-    camera.writeFile(dest, data)
-    resp, readback = read_path_filecontrol(camera, dest)
-    if resp not in (0, 1) or readback is None:
-        raise RuntimeError(f"FileControl READ verify failed for {dest}: status={resp!r}")
-    rb = bytes(readback)
-    if rb != data:
-        raise RuntimeError(
-            f"Readback mismatch for {dest}: sent {len(data)} B ({hashlib.sha256(data).hexdigest()[:16]}), "
-            f"got {len(rb)} B ({hashlib.sha256(rb).hexdigest()[:16]})"
-        )
+    digest = hashlib.sha256(data).hexdigest()
+    already_matches = False
+    try:
+        pre_resp, pre_rb = read_path_filecontrol(camera, dest)
+        already_matches = pre_resp in (0, 1) and pre_rb is not None and bytes(pre_rb) == data
+    except Exception:
+        already_matches = False
+    if not already_matches:
+        camera.writeFile(dest, data)
+        resp, readback = read_path_filecontrol(camera, dest)
+        if resp not in (0, 1) or readback is None:
+            raise RuntimeError(f"FileControl READ verify failed for {dest}: status={resp!r}")
+        rb = bytes(readback)
+        if rb != data:
+            raise RuntimeError(
+                f"Readback mismatch for {dest}: sent {len(data)} B ({digest[:16]}), "
+                f"got {len(rb)} B ({hashlib.sha256(rb).hexdigest()[:16]})"
+            )
     return {
         "dest": dest,
         "bytes": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": digest,
         "readback_ok": True,
     }
 

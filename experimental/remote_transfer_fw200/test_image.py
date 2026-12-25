@@ -102,26 +102,32 @@ def run(path):
 
     check_teardown(code, symbols)
 
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+    cpu.mem_map(CODE, 0x5000)
+    cpu.mem_write(CODE, bytes(code))
+    cpu.mem_map(CARD, 0x10000)
+    card_init = bytearray(0x10000)
+    struct.pack_into("<I", card_init, 5 * 4, READ | 1)  # Card.read on ARM32
+    card_init[READ - CARD : READ - CARD + 2] = b"\x70\x47"  # bx lr
+    card_reset = bytes(card_init)
+    io_state = {"image": b"", "cursor": 0}
+
+    def read(uc, address, size, _):
+        dst, count = uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)
+        check(dst == BUFFER and 0 < count <= 1024, "read buffer")
+        cursor = io_state["cursor"]
+        data = io_state["image"][cursor : cursor + count]
+        if data:
+            uc.mem_write(dst, data)
+        io_state["cursor"] = cursor + len(data)
+        uc.reg_write(UC_ARM_REG_R0, len(data))
+
+    cpu.hook_add(UC_HOOK_CODE, read, begin=READ, end=READ)
+
     def accepts(image, expected_flag):
-        cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-        cpu.mem_map(CODE, 0x5000)
-        cpu.mem_write(CODE, bytes(code))
-        cpu.mem_map(CARD, 0x10000)
-        cpu.mem_write(CARD + 5 * 4, struct.pack("<I", READ | 1))  # Card.read on ARM32
-        cpu.mem_write(READ, b"\x70\x47")  # bx lr
-        cursor = 0
-
-        def read(uc, address, size, _):
-            nonlocal cursor
-            dst, count = uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)
-            check(dst == BUFFER and 0 < count <= 1024, "read buffer")
-            data = image[cursor : cursor + count]
-            if data:
-                uc.mem_write(dst, data)
-            cursor += len(data)
-            uc.reg_write(UC_ARM_REG_R0, len(data))
-
-        cpu.hook_add(UC_HOOK_CODE, read, begin=READ, end=READ)
+        io_state["image"] = image
+        io_state["cursor"] = 0
+        cpu.mem_write(CARD, card_reset)
         for reg, value in (
             (UC_ARM_REG_R0, CARD),
             (UC_ARM_REG_R1, 1),
@@ -134,7 +140,7 @@ def run(path):
         cpu.emu_start(CODE + entry, STOP, count=2_000_000)
         check(cpu.reg_read(UC_ARM_REG_PC) == STOP, "validator did not return")
         ok = cpu.reg_read(UC_ARM_REG_R0)
-        check(ok == 0 or (ok == 1 and cursor == len(off)), "partial validation")
+        check(ok == 0 or (ok == 1 and io_state["cursor"] == len(off)), "partial validation")
         return ok
 
     check(accepts(off, 4) and accepts(on, 12), "valid images")
