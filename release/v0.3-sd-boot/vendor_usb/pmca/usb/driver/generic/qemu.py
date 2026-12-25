@@ -78,6 +78,7 @@ class _UsbContext(BaseUsbContext):
  def listDevices(self, vendor):
   global sock
   if sock:
+   sock, _ = _ensureTrackedSocket(sock)
    dev = _getDevice(UsbBackend(sock), self.classType)
    if dev and dev.idVendor == vendor:
     yield dev
@@ -93,6 +94,54 @@ class MscContext(_UsbContext):
 class MtpContext(_UsbContext):
  def __init__(self):
   super(MtpContext, self).__init__('MTP', USB_CLASS_PTP, MtpDriver)
+
+
+_SOCK_STATES = {}
+
+class _TrackedSocket(object):
+ def __init__(self, sock, state):
+  self._sock = sock
+  self._state = state
+  self._id = id(sock)
+
+ def sendall(self, data, *args):
+  self._state[0] += 1
+  return self._sock.sendall(data, *args)
+
+ def send(self, data, *args):
+  self._state[0] += 1
+  return self._sock.send(data, *args)
+
+ def close(self):
+  self._state[1] = -1
+  _SOCK_STATES.pop(self._id, None)
+  return self._sock.close()
+
+ def __getattr__(self, name):
+  return getattr(self._sock, name)
+
+def _ensureTrackedSocket(s):
+ if isinstance(s, _TrackedSocket):
+  return s, s._state
+ state = getattr(s, '_qemu_bus_state', None)
+ if state is not None:
+  return s, state
+ state = _SOCK_STATES.get(id(s))
+ if state is None:
+  if len(_SOCK_STATES) > 64:
+   _SOCK_STATES.clear()
+  state = [0, -1]
+  try:
+   orig_sendall = s.sendall
+   def _tracked_sendall(data, *args, _orig=orig_sendall, _st=state):
+    _st[0] += 1
+    return _orig(data, *args)
+   s._qemu_bus_state = state
+   s.sendall = _tracked_sendall
+   return s, state
+  except Exception:
+   _SOCK_STATES[id(s)] = state
+ return _TrackedSocket(s, state), state
 
 
 def _getDevice(dev, classType):
@@ -158,6 +207,10 @@ class UsbBackend(BaseUsbBackend):
   self._setup(0, 9, i)
 
  def reset(self):
+  self.socket, state = _ensureTrackedSocket(self.socket)
+  if state[1] == state[0]:
+   return
+  state[1] = -1
   for i in range(2):
    time.sleep(1)
    self._req(0, flags=self.FLAG_RESET)
@@ -166,14 +219,22 @@ class UsbBackend(BaseUsbBackend):
    self.getDeviceDescriptor()
    self._setAddress(1)
    self._setConfiguration(1)
+  state[1] = state[0]
 
  def clearHalt(self, ep):
   self._setup(2, 1, 0, ep)
 
  def getDeviceDescriptor(self):
-  return UsbDeviceDescriptor.unpack(self._getDescriptor(1, 0, UsbDeviceDescriptor.size))
+  self.socket, state = _ensureTrackedSocket(self.socket)
+  wasClean = (state[1] == state[0])
+  desc = UsbDeviceDescriptor.unpack(self._getDescriptor(1, 0, UsbDeviceDescriptor.size))
+  if wasClean:
+   state[1] = state[0]
+  return desc
 
  def getConfigurationDescriptor(self, i):
+  self.socket, state = _ensureTrackedSocket(self.socket)
+  wasClean = (state[1] == state[0])
   l = UsbConfigurationDescriptor.unpack(self._getDescriptor(2, i, UsbConfigurationDescriptor.size)).wTotalLength
   data = self._getDescriptor(2, i, l)
 
@@ -192,6 +253,8 @@ class UsbBackend(BaseUsbBackend):
 
    interfaces.append((interface, endpoints))
 
+  if wasClean:
+   state[1] = state[0]
   return config, interfaces
 
  def getId(self):

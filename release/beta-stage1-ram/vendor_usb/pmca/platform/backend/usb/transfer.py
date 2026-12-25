@@ -8,6 +8,11 @@ UsbSequenceTransferHeader = Struct('UsbSequenceTransferHeader', [
  ('sequence', Struct.INT32),
 ])
 
+_U32 = struct.Struct('<I')
+_U32x2 = struct.Struct('<II')
+_U32x3 = struct.Struct('<III')
+_U32x4 = struct.Struct('<IIII')
+
 class UsbSequenceTransfer(object):
  def __init__(self, dev, cmd):
   self._dev = dev
@@ -15,13 +20,25 @@ class UsbSequenceTransfer(object):
   self._sequence = 0
 
  def send(self, data, bufferSize):
-  d = self._dev.sendSonyExtCommand(self._cmd, UsbSequenceTransferHeader.pack(
-   sequence = self._sequence
-  ) + data, UsbSequenceTransferHeader.size + bufferSize)
-  if UsbSequenceTransferHeader.unpack(d[:UsbSequenceTransferHeader.size]).sequence != self._sequence:
+  seq = self._sequence
+  payload = _U32.pack(seq) + (bytes(data) if isinstance(data, memoryview) else data)
+  d = self._dev.sendSonyExtCommand(self._cmd, payload, 4 + bufferSize)
+  if len(d) < 4:
+   UsbSequenceTransferHeader.unpack(d[:4]).sequence
+  if _U32.unpack_from(d, 0)[0] != seq:
    raise Exception("Wrong sequence")
-  self._sequence += 1
-  return d[UsbSequenceTransferHeader.size:]
+  self._sequence = seq + 1
+  return d[4:]
+
+ def _sendRaw(self, frame, bufferSize):
+  seq = self._sequence
+  d = self._dev.sendSonyExtCommand(self._cmd, frame, 4 + bufferSize)
+  if len(d) < 4:
+   UsbSequenceTransferHeader.unpack(d[:4]).sequence
+  if _U32.unpack_from(d, 0)[0] != seq:
+   raise Exception("Wrong sequence")
+  self._sequence = seq + 1
+  return d
 
 
 USB_STATUS_EOF = 1
@@ -87,11 +104,16 @@ def usb_transfer_socket(transfer, conn):
 
   # Send & receive headers
   masterHeader = UsbSocketHeader.tuple(
-   status = USB_STATUS_EOF if closed.isSet() else 0,
-   rxSize = USB_SOCKET_BUFFER_SIZE if rxBuf == b'' else 0,
-   txSize = len(txBuf),
+   USB_STATUS_EOF if closed.isSet() else 0,
+   USB_SOCKET_BUFFER_SIZE if rxBuf == b'' else 0,
+   len(txBuf),
   )
-  slaveHeader = UsbSocketHeader.unpack(transfer.send(UsbSocketHeader.pack(**masterHeader._asdict()), UsbSocketHeader.size))
+  if isinstance(transfer, UsbSequenceTransfer) and type(transfer).send is UsbSequenceTransfer.send and 'send' not in transfer.__dict__:
+   rawHeader = transfer._sendRaw(_U32x4.pack(transfer._sequence, *masterHeader), 12)
+   slaveHeader = UsbSocketHeader.tuple._make(_U32x3.unpack_from(rawHeader, 4)) if len(rawHeader) >= 16 else None
+  else:
+   rawHeader = transfer.send(_U32x3.pack(*masterHeader), 12)
+   slaveHeader = UsbSocketHeader.tuple._make(_U32x3.unpack_from(rawHeader, 0)) if len(rawHeader) >= 12 else None
 
   # Calculate transfer size
   rxSize = min(masterHeader.rxSize, slaveHeader.txSize)
@@ -128,14 +150,25 @@ def usb_transfer_read(transfer, f, total=0, progress=None):
   oldHandler = signal.signal(signal.SIGINT, sigHandler)
 
  written = 0
+ useRaw = isinstance(transfer, UsbSequenceTransfer) and type(transfer).send is UsbSequenceTransfer.send and 'send' not in transfer.__dict__
  while True:
-  status = UsbStatusMsg.tuple(status = USB_STATUS_CANCEL if abortFlag.isSet() else 0)
-  msg = UsbDataMsg.unpack(transfer.send(UsbStatusMsg.pack(**status._asdict()), UsbDataMsg.size))
-  f.write(msg.data[:msg.size])
-  written += msg.size
+  statusVal = USB_STATUS_CANCEL if abortFlag.isSet() else 0
+  if useRaw:
+   raw = transfer._sendRaw(_U32x2.pack(transfer._sequence, statusVal), 0xfffc)
+   if len(raw) < 0x10000:
+    UsbDataMsg.unpack(raw[4:]).data
+   size = _U32.unpack_from(raw, 4)[0]
+   f.write(memoryview(raw)[8:8 + (size if size <= 0xfff8 else 0xfff8)])
+  else:
+   resp = transfer.send(_U32.pack(statusVal), 0xfffc)
+   if len(resp) < 0xfffc:
+    UsbDataMsg.unpack(resp).data
+   size = _U32.unpack_from(resp, 0)[0]
+   f.write(memoryview(resp)[4:4 + (size if size <= 0xfff8 else 0xfff8)])
+  written += size
   if progress:
    progress(written, total)
-  if msg.size == 0 or status.status == USB_STATUS_CANCEL:
+  if size == 0 or statusVal == USB_STATUS_CANCEL:
    break
 
  if interruptible:
@@ -154,16 +187,48 @@ def usb_transfer_write(transfer, f, total=0, progress=None):
   oldHandler = signal.signal(signal.SIGINT, sigHandler)
 
  written = 0
+ useRaw = isinstance(transfer, UsbSequenceTransfer) and type(transfer).send is UsbSequenceTransfer.send and 'send' not in transfer.__dict__
+ buf = bytearray(0x10000)
+ mv = memoryview(buf)
+ payloadView = mv[8:]
+ readinto = getattr(f, 'readinto', None)
+ dirty = 0
  while True:
-  data = f.read(0xfff8) if not flag.isSet() else b''
-  status = UsbStatusMsg.unpack(transfer.send(UsbDataMsg.pack(
-   size = len(data),
-   data = data.ljust(0xfff8, b'\0'),
-  ), UsbStatusMsg.size))
-  written += len(data)
+  if flag.isSet():
+   n = 0
+  elif readinto is not None:
+   try:
+    n = readinto(payloadView) or 0
+   except (TypeError, ValueError, NotImplementedError, AttributeError):
+    readinto = None
+    data = f.read(0xfff8)
+    n = len(data)
+    if n:
+     payloadView[:n] = data
+  else:
+   data = f.read(0xfff8)
+   n = len(data)
+   if n:
+    payloadView[:n] = data
+  if n < dirty:
+   payloadView[n:dirty] = b'\0' * (dirty - n)
+  dirty = n
+  if useRaw:
+   _U32x2.pack_into(buf, 0, transfer._sequence, n)
+   raw = transfer._sendRaw(buf, 4)
+   if len(raw) < 8:
+    UsbStatusMsg.unpack(raw[4:]).status
+   statusVal = _U32.unpack_from(raw, 4)[0]
+  else:
+   _U32.pack_into(buf, 4, n)
+   resp = transfer.send(bytes(mv[4:]), 4)
+   if len(resp) < 4:
+    UsbStatusMsg.unpack(resp).status
+   statusVal = _U32.unpack_from(resp, 0)[0]
+  written += n
   if progress:
    progress(written, total)
-  if len(data) == 0 or status.status == USB_STATUS_CANCEL:
+  if n == 0 or statusVal == USB_STATUS_CANCEL:
    break
 
  if interruptible:

@@ -356,23 +356,55 @@ class SonyExtCmdCamera(object):
    version = '%x.%02x' % (info.versionMajor, info.versionMinor),
   )
 
+ _STREAM_U32 = struct.Struct('<I')
+ _STREAM_INFO1 = struct.Struct(LiveStreamingServiceInfo1.format)
+ _STREAM_INFO2 = struct.Struct(LiveStreamingServiceInfo2.format)
+ _STREAM_INFO3 = struct.Struct(LiveStreamingServiceInfo3.format)
+
  def getLiveStreamingServiceInfo(self):
   """Returns the live streaming ustream configuration"""
-  data = BytesIO(self._sendCommand(self.SONY_CMD_NetworkServiceInfo_GetLiveStreamingServiceInfo))
-  data.read(4)
-  for i in range(parse32le(data.read(4))):
-   info1 = self.LiveStreamingServiceInfo1.unpack(data.read(self.LiveStreamingServiceInfo1.size))
-   channels = [parse32le(data.read(4)) for j in range(parse32le(data.read(4)))]
-   info2 = self.LiveStreamingServiceInfo2.unpack(data.read(self.LiveStreamingServiceInfo2.size))
-   supportedFormats = [parse32le(data.read(4)) for j in range(parse32le(data.read(4)))]
-   info3 = self.LiveStreamingServiceInfo3.unpack(data.read(self.LiveStreamingServiceInfo3.size))
-   yield OrderedDict(e for d in [
-    info1._asdict(),
-    {'channels': channels},
-    info2._asdict(),
-    {'supportedFormats': supportedFormats},
-    info3._asdict(),
-   ] for e in d.items())
+  raw = self._sendCommand(self.SONY_CMD_NetworkServiceInfo_GetLiveStreamingServiceInfo)
+  u32 = self._STREAM_U32.unpack_from
+  s1, s2, s3 = self._STREAM_INFO1, self._STREAM_INFO2, self._STREAM_INFO3
+  count = u32(raw, 4)[0]
+  pos = 8
+  for _ in range(count):
+   service, enabled, macId, macSecret, macIssueTime, unknown = s1.unpack_from(raw, pos)
+   pos += s1.size
+   nChannels = u32(raw, pos)[0]
+   pos += 4
+   if nChannels:
+    channels = list(struct.unpack_from(f'<{nChannels}I', raw, pos))
+    pos += 4 * nChannels
+   else:
+    channels = []
+   shortURL, videoFormat = s2.unpack_from(raw, pos)
+   pos += s2.size
+   nFormats = u32(raw, pos)[0]
+   pos += 4
+   if nFormats:
+    supportedFormats = list(struct.unpack_from(f'<{nFormats}I', raw, pos))
+    pos += 4 * nFormats
+   else:
+    supportedFormats = []
+   enableRecordMode, videoTitle, videoDescription, videoTag = s3.unpack_from(raw, pos)
+   pos += s3.size
+   yield OrderedDict((
+    ('service', service),
+    ('enabled', enabled),
+    ('macId', macId),
+    ('macSecret', macSecret),
+    ('macIssueTime', macIssueTime),
+    ('unknown', unknown),
+    ('channels', channels),
+    ('shortURL', shortURL),
+    ('videoFormat', videoFormat),
+    ('supportedFormats', supportedFormats),
+    ('enableRecordMode', enableRecordMode),
+    ('videoTitle', videoTitle),
+    ('videoDescription', videoDescription),
+    ('videoTag', videoTag),
+   ))
 
  def setLiveStreamingServiceInfo(self, data):
   """Sets the live streaming ustream configuration"""
