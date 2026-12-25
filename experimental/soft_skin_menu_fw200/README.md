@@ -7,12 +7,11 @@ Settings 1 → Shooting Assist (14/14). The mod changes only the in-memory menu
 page child count from 3 to 4; it does not implement a new image processor or
 write the camera firmware.
 
-> **Optional download (not bundled by default):** `SoftSkinMenu.mod` is **not**
-> included in the default `sd-boot.zip` or `new-mods-only.zip` bundles. Download
-> the standalone **`a7c-open-plugin-v0.4.0-optional-soft-skin.zip`** from the
+> **Optional download (not installed by default):** `SoftSkinMenu.mod` is **not**
+> part of the `sd-boot` or `all-mods` bundles. It ships only in
+> **`a7c-open-plugin-<version>-optional-mods.zip`** on the
 > [Releases](https://github.com/waisiwei17/sony-a7c-open-plugin/releases) page
-> (or copy [`SoftSkinMenu.mod`](SoftSkinMenu.mod) directly from this folder) if
-> you want to try it.
+> (or copy [`SoftSkinMenu.mod`](SoftSkinMenu.mod) from this folder).
 
 ## Observed behavior and limits
 

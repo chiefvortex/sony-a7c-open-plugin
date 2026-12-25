@@ -123,7 +123,7 @@
     button.primary {
       background: var(--orange);
       border-color: #fb923c;
-      color: #fff;
+      color: #160b04;
     }
     button.primary:hover:not(:disabled) { filter: brightness(1.08); }
     button.accent {
@@ -220,7 +220,6 @@
 
     #name-tip { display:block; font-size:12px; color:var(--muted); margin-top:6px; }
     #name-tip.long { color:#ffbc78; }
-    .sub, .guide { overflow-wrap:anywhere; }
     .btn-row, .toolbar > div, .stats > span { min-width:0; max-width:100%; }
     .slot-btn { white-space:normal; }    .wrap, .card, .header > div, .field, .wave-wrap { min-width: 0; }
     .card { overflow-wrap: anywhere; }
@@ -228,7 +227,6 @@
     .field label b { white-space: nowrap; }
     .guide a { color: var(--cyan); }
     .dropzone span { line-height: 1.5; }
-    button.primary { color: #160b04; }
     @media (max-width: 480px) {
       body { padding: 12px 10px 24px; }
       .card { padding: 14px; }
@@ -662,9 +660,7 @@
 
     $("btn-export").onclick = () => {
       if (!app.binBytes || app.binBytes.length > MAX_BYTES) return;
-      let name = ($("out-name").value || "01_fx.bin").trim();
-      name = name.replace(/[^A-Za-z0-9_.-]+/g, "_");
-      if (!name.toLowerCase().endsWith(".bin")) name += ".bin";
+      const name = outputName();
       const blob = new Blob([app.binBytes], { type: "application/octet-stream" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -742,10 +738,13 @@
 
     drawWaveform();
 
+    function outputName() {
+      const name = ($("out-name").value || "01_fx.bin").trim().replace(/[^A-Za-z0-9_.-]+/g, "_");
+      return name.toLowerCase().endsWith(".bin") ? name : `${name}.bin`;
+    }
+
     function showNameTip() {
-      let name = ($("out-name").value || "01_fx.bin").trim().replace(/[^A-Za-z0-9_.-]+/g, "_");
-      if (!name.toLowerCase().endsWith(".bin")) name += ".bin";
-      const long = name.length > 9;
+      const long = outputName().length > 9;
       $("name-tip").classList.toggle("long", long);
       $("name-tip").textContent = long
         ? "The name may be cut off on the camera. Use up to five characters before .bin."

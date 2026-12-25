@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP
 
 
 HERE = Path(__file__).resolve().parent
@@ -58,12 +58,13 @@ def run_entry(base, entry, wrong_instruction=False, wrong_children=False, start_
     for lib_off in (ROOT_OFF, CHILD_OFF, INST_OFF):
         uc.mem_map((base + lib_off) & ~0xFFF, 0x1000)
     uc.mem_write(base + INST_OFF, b"\x04\x22" if wrong_instruction else b"\x03\x22")
-    uc.mem_write(base + CHILD_OFF, struct.pack("<4I", *(0x70000000 + 4 * i for i in range(4))))
+    uc.mem_write(base + CHILD_OFF, struct.pack("<5I", *(0x70000000 + 4 * i for i in range(5))))
     children = base + CHILD_OFF + (4 if wrong_children else 0)
     uc.mem_write(base + ROOT_OFF, struct.pack("<3I", 0x70001000, children, start_count))
     uc.reg_write(UC_ARM_REG_SP, 0x50002000)
     uc.reg_write(UC_ARM_REG_LR, STOP | 1)
     uc.emu_start(CODE_BASE + (on if entry == "on" else off), STOP, count=300)
+    assert uc.reg_read(UC_ARM_REG_PC) == STOP, f"{entry} did not return"
     return struct.unpack("<I", uc.mem_read(base + ROOT_OFF + 8, 4))[0]
 
 
@@ -81,6 +82,9 @@ def main():
         assert run_entry(base, "off", start_count=3) == 3
         assert run_case(base, wrong_instruction=True) == (3, 3)
         assert run_case(base, wrong_children=True) == (3, 3)
+        # OFF only acts on a count of 4, so its guard needs that starting state.
+        assert run_entry(base, "off", wrong_instruction=True, start_count=4) == 4
+        assert run_entry(base, "off", wrong_children=True, start_count=4) == 4
         assert run_case(base, start_count=5) == (5, 5)
     print("PASS: relocations, ON/OFF, repeat calls, and three mismatch guards at two load bases")
 

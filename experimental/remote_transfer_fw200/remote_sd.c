@@ -152,6 +152,8 @@ static int match(uintptr_t addr, const Fingerprint *points, unsigned n) {
  * Do not assume a load address or edit an unloaded module after USB exit. */
 typedef void *(*OpenLibrary)(const char *, int);
 typedef void *(*FindSymbol)(void *, const char *);
+/* Thumb entry of dlsym in the fingerprinted libdl-2.11.2.so. */
+#define LIBDL_DLSYM_THUMB_OFF 0xc49u
 typedef int (*CloseLibrary)(void *);
 typedef struct {
     const char *file;
@@ -162,7 +164,7 @@ typedef struct {
 typedef int (*GetAddress)(void *, DlInfo *);
 static uintptr_t locate(void *lib, const char *sym, uintptr_t offset) {
     DlInfo info;
-    void *p = ((FindSymbol)(dl_base() + 0xc49))(lib, sym);
+    void *p = ((FindSymbol)(dl_base() + LIBDL_DLSYM_THUMB_OFF))(lib, sym);
     if (!p || !((GetAddress)(dl_base() + 0x1075))(p, &info) || !info.base || (info.base & 4095) ||
         (uintptr_t)p != info.base + offset)
         return 0;
@@ -227,7 +229,7 @@ static int bind_libraries(State *s) {
     CARD(close, 0x18e55);
 #undef CARD
     s->may_clear = 1;
-    FindSymbol sym = (FindSymbol)(d + 0xc49);
+    FindSymbol sym = (FindSymbol)(d + LIBDL_DLSYM_THUMB_OFF);
     s->cat.allocate = (__typeof__(s->cat.allocate))sym(NULL, "calloc");
     s->cat.dispose = (__typeof__(s->cat.dispose))sym(NULL, "free");
     if (!s->cat.allocate || !s->cat.dispose)
@@ -244,7 +246,7 @@ static int bind_libraries(State *s) {
         release_library(s);
         return 0;
     }
-    s->cat.time = (Clock)((FindSymbol)(dl_base() + 0xc49))(s->library, "gettimeofday");
+    s->cat.time = (Clock)((FindSymbol)(dl_base() + LIBDL_DLSYM_THUMB_OFF))(s->library, "gettimeofday");
     /* ILCE-7C 2.00 imports osal_snd_sync_direct via a regular ARM PLT
      * entry in this same, already verified library (JUMP_SLOT +0x841c70).
      * Let the system linker choose the provider, just as the camera does.
