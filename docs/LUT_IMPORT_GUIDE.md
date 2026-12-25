@@ -1,4 +1,4 @@
-# SD 卡自定义 LUT 滤镜打包与机内热导入指南（`LookPicker.mod` v2.2.3）
+# SD 卡自定义 LUT 滤镜打包与机内热导入指南（`LookPicker.mod` v2.3.1）
 
 > 仓库主页：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > 适用固件：**Sony α7C 一代（`ILCE-7C`）原厂 FW `2.00`**（`39119_05.2021111501`）
@@ -16,7 +16,7 @@
 
 ## 二、把 `.cube` 3D LUT 转换为 α7C `.bin` 滤镜包
 
-本仓库提供的打包工具 [`tools/a7c_pack_lut_bundle.py`](../tools/a7c_pack_lut_bundle.py)（在独立分发包 `release/beta-stage1-ram/a7c_pack_lut_bundle.py` 内也有同款副本）使用 **Python 3.10+ 纯标准库，零额外依赖**，可把网上下载或自制的开源 `.cube` 3D LUT（常见 17³/33³/64³/65³）转换成 α7C `ZVLOOK01` `.bin` 包。
+本仓库提供的打包工具 [`a7c_pack_lut_bundle.py`](https://github.com/waisiwei17/sony-a7c-open-plugin/blob/main/release/v0.3-sd-boot/a7c_pack_lut_bundle.py)（发布包解压后即在包目录内，以下命令在该目录运行）使用 **Python 3.10+ 纯标准库，零额外依赖**，可把网上下载或自制的开源 `.cube` 3D LUT（常见 17³/33³/64³/65³）转换成 α7C `ZVLOOK01` `.bin` 包。
 
 ### 方式 1：一条命令直接打包多个 `.cube`（最常用）
 
@@ -24,7 +24,7 @@
 
 ```powershell
 # 假设你的 .cube 文件在 .\my_luts\ 下，SD 卡在电脑上是 F: 盘
-python tools/a7c_pack_lut_bundle.py pack `
+python a7c_pack_lut_bundle.py pack `
   --output F:\ZVC\cinema_pack.bin `
   ".\my_luts\kodak_2383.cube:柯达电影 2383" `
   ".\my_luts\fuji_3513.cube:富士电影 3513" `
@@ -35,14 +35,14 @@ python tools/a7c_pack_lut_bundle.py pack `
 
 ```powershell
 # A. 把单个 .cube 先转成可编辑的 JSON 配方 (.zvelook)
-python tools/a7c_pack_lut_bundle.py convert-cube `
+python a7c_pack_lut_bundle.py convert-cube `
   --input .\my_luts\portra400.cube `
   --output .\my_luts\portra400.zvelook `
   --id portra400 `
   --name "柯达 Portra 400"
 
 # B. 混合打包：.cube + .zvelook + 已有包中的指定槽位 (#1..#18)
-python tools/a7c_pack_lut_bundle.py pack `
+python a7c_pack_lut_bundle.py pack `
   --output F:\ZVC\daily_mix.bin `
   ".\my_luts\portra400.zvelook" `
   ".\my_luts\amber_teal.cube:琥珀日常" `
@@ -52,7 +52,7 @@ python tools/a7c_pack_lut_bundle.py pack `
 ### 校验生成的 `.bin` 包（复制上卡前必做）
 
 ```powershell
-python tools/a7c_pack_lut_bundle.py inspect F:\ZVC\cinema_pack.bin
+python a7c_pack_lut_bundle.py inspect F:\ZVC\cinema_pack.bin
 ```
 
 正常会打印类似：
@@ -91,7 +91,7 @@ ZVLOOK01 v1 count=3 file_crc32=0x...
 
 ## 四、相机内操作步骤（实时预览 + 导入 + 6 轴微调）
 
-1. 将拷好 `ZVC\*.bin` 的 SD 卡插回 α7C，按教程完成纯 RAM 部署并**拔掉 USB 线**（USB 连接期间实时取景会被原厂挂起）。
+1. 将拷好 `ZVC\*.bin` 的 SD 卡插回 α7C，按教程完成 SD 自启安装并**拔掉 USB 线**（USB 连接期间实时取景会被原厂挂起）。
 2. 按实体 **`MENU`** 键 → 切换到最右侧第 7 页签 **`★ (Mods)`** → 点击或按 `OK` 启动 **`Look Picker`**。
 3. 顶部 3 个功能标签切换方式（**触控与物理按键均全支持**）：
    - **`[滤镜]` 页（Live Preview on Scroll）**：
@@ -113,10 +113,10 @@ ZVLOOK01 v1 count=3 file_crc32=0x...
 
 ## 五、`ZVLOOK01` 二进制格式规范（开发者参考）
 
-- **文件头（20 字节，小端）**：`magic = "ZVLOOK01"`（8 B）+ `version = 1`（4 B）+ `count = 1..18`（4 B）+ `reserved = 0`（4 B）
+- **文件头（20 字节，小端）**：`magic = "ZVLOOK01"`（8 B）+ `version = 1`（4 B）+ `count = 1..18`（4 B）+ `rec_size = 2156`（4 B）
 - **单条 LUT 记录（`count` × 2,156 字节）**：
-  - `look_id[16]`（ASCII 唯一标识）+ `name[24]`（UTF-8 显示名）
-  - 2,048 B `zvc_fl4.ko` 4 级硬件管线包：3×3 色彩矩阵 `int16[9]`、8 系数 `coef[8]`、96 点 `gamma96[96]`（10-bit 0..1023）、`5×9×9` Y/Cb/Cr 残差网格 `grid405[405]`（7-bit 有符号偏移）
+  - `look_id[32]`（ASCII 唯一标识）+ `name[64]`（UTF-8 显示名）+ 4 个 `uint32`（`revision`、`has_grid`、保留 `0`、固定 `0xA00`），共 112 B
+  - 2,040 B `zvc_fl4.ko` 4 级硬件管线包：3×3 色彩矩阵 `int16[9]`（后补 2 B 对齐）、8 系数 `coef int16[8]`、96 点 `gamma96 uint32[96]`（10-bit 0..1023）、`5×9×9` Y/Cb/Cr 残差网格 `grid405 uint32[405]`（7-bit 有符号偏移）
   - `rec_crc32`（4 B）：本记录前 2,152 字节的标准 IEEE CRC32
 - **文件尾（4 字节，小端）**：`file_crc32`，对除最后 4 字节以外的全文件计算标准 CRC32。
 
@@ -132,8 +132,8 @@ ZVLOOK01 v1 count=3 file_crc32=0x...
 | `E2xxxxxx` | `Fsys_FindFirst("A:/ZVC/*")` 返回索尼错误码 `0x80xxxxxx` | SD 卡根目录缺少 **`ZVC`** 文件夹，或文件夹名小写拼写错误 |
 | `E3000000` | `/ZVC/` 文件夹存在，但里面没有合法 `.bin` 文件 | 确认里面放的是 `.bin`（且不是空文件或超 38,832 B 的非 `ZVLOOK01` 文件） |
 | `D0000001`～`D0000005` | `libInfraFsys.so` 三重指纹校验未匹配 | 固件非 α7C FW `2.00` 或系统库被修改，请核对 `/version.txt == 39119_05.2021111501` |
-| `00021005`（旧版） | 早期仅用裸块设备 `/dev/mmca1` 时被 `mmc_drv` 独占返回 `-EIO` (`5`) | 请升级至当前 `LookPicker.mod` v2.2.3（已内置 `libInfraFsys.so` 桥接，彻底解决） |
-| `已满8次上限,需重启`（`pack_rst_err`/`pack_swp_err ffffffe4`，即 `-28 / -ENOSPC`） | 预编译 MIT `zvc_fl4.ko` 为防实时取景释放正在读取的 3D 网格内存引发崩溃，内核内硬限制单次开机最多热切换 `hot_grid_banks` **8 次**（见 GitHub Issue #2） | 自 `LookPicker.mod` v2.2.3+ 起重复点击当前已载入的同包不再扣减次数；若已切满 8 次不同包，保留当前包正常拍摄，**关机拔电池重启**即可重置 8 次计数 |
+| `00021005`（旧版） | 早期仅用裸块设备 `/dev/mmca1` 时被 `mmc_drv` 独占返回 `-EIO` (`5`) | 请升级至当前 `LookPicker.mod` v2.3.1（已内置 `libInfraFsys.so` 桥接，彻底解决） |
+| `旧内核满8次,需更新或重启`（`-28 / -ENOSPC`） | 机身仍在运行 `v1.0` 之前的 `zvc_fl4.ko`，其单次开机最多热切换 **8 次**（GitHub Issue #2）；`v1.0` 起已移除该限制 | 覆盖安装当前完整包（`--mode install --confirm-install` 后拔电池冷启）；临时办法：**关机拔电池重启**重置计数 |
 
 ---
 

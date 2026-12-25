@@ -23,7 +23,7 @@ static int loader_running(void) {
      * Do not write if the stop marker cannot be checked reliably. */
     typedef int (*Access)(const char *, int);
     typedef int *(*ErrnoPtr)(void);
-    FindSymbol sym = (FindSymbol)(dl_base() + 0xc49);
+    FindSymbol sym = (FindSymbol)(dl_base() + LIBDL_DLSYM_THUMB_OFF);
     Access exists = (Access)sym(NULL, "access");
     ErrnoPtr error_ptr = (ErrnoPtr)sym(NULL, "__errno_location");
     if (!exists || !error_ptr)
