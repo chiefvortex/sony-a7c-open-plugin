@@ -74,13 +74,20 @@ class LengthDelimitedSenserDevice(StockSenserDevice):
             self._failed = True
             raise
 
-    def _exchange(self, pFunc, data, oData):
-        while data != b"":
+    def _exchange(self, pFunc, data=b"", oData=None):
+        mv = memoryview(data)
+        if mv.itemsize != 1:
+            mv = mv.cast("B")
+        total = len(mv)
+        offset = 0
+        while True:
             header = self.SenserPacketHeader.pack(
-                size=len(data), pFunc=pFunc, sequence=self._sequence,
+                size=total - offset, pFunc=pFunc, sequence=self._sequence,
                 version=0, miconType=0, offsetType=0, response=0)
-            self.driver.write(header + data[:self.SenserMaxSize])
-            data = data[self.SenserMaxSize:]
+            self.driver.write(header + bytes(mv[offset:offset + self.SenserMaxSize]))
+            offset += self.SenserMaxSize
+            if offset >= total:
+                break
 
         out = BytesIO() if oData is None else oData
         # 0x0336 is the service-mode endpoint: replies are not padded to 512
