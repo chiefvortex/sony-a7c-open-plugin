@@ -353,6 +353,10 @@
       gainDb: -1.0,
       fadeMs: 5,
       avoid512: true,
+      wavePeaks: null,
+      resampleCache: null,
+      loadSeq: 0,
+      rebuildSeq: 0,
       dragging: false
     };
 
@@ -384,10 +388,16 @@
     function mixToMono(audioBuffer) {
       const len = audioBuffer.length;
       const ch = audioBuffer.numberOfChannels;
+      if (ch === 1) return new Float32Array(audioBuffer.getChannelData(0));
       const out = new Float32Array(len);
+      if (ch === 2) {
+        const d0 = audioBuffer.getChannelData(0), d1 = audioBuffer.getChannelData(1);
+        for (let i = 0; i < len; i++) out[i] = Math.fround(d0[i] * 0.5) + Math.fround(d1[i] * 0.5);
+        return out;
+      }
       for (let c = 0; c < ch; c++) {
-        const data = audioBuffer.getChannelData(c);
-        for (let i = 0; i < len; i++) out[i] += data[i] / ch;
+        const d = audioBuffer.getChannelData(c);
+        for (let i = 0; i < len; i++) out[i] += d[i] / ch;
       }
       return out;
     }
@@ -428,21 +438,34 @@
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x0, 0.5, x1 - x0, h - 1);
 
-      const step = Math.max(1, Math.floor(app.mono.length / w));
+      let peaks = app.wavePeaks;
+      if (!peaks || peaks.mono !== app.mono || peaks.w !== w || peaks.len !== app.mono.length) {
+        const mono = app.mono;
+        const len = mono.length;
+        const step = Math.max(1, Math.floor(len / w));
+        const mn = new Float32Array(w);
+        const mx = new Float32Array(w);
+        for (let px = 0; px < w; px++) {
+          const idx0 = Math.floor((px / w) * len);
+          const idx1 = Math.min(len, idx0 + step);
+          let lo = 0, hi = 0;
+          for (let k = idx0; k < idx1; k++) {
+            const v = mono[k];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+          mn[px] = lo;
+          mx[px] = hi;
+        }
+        peaks = app.wavePeaks = { mono, len, w, mn, mx };
+      }
+      const mnArr = peaks.mn, mxArr = peaks.mx;
       ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let px = 0; px < w; px++) {
-        const idx0 = Math.floor((px / w) * app.mono.length);
-        const idx1 = Math.min(app.mono.length, idx0 + step);
-        let mn = 0, mx = 0;
-        for (let k = idx0; k < idx1; k++) {
-          const v = app.mono[k];
-          if (v < mn) mn = v;
-          if (v > mx) mx = v;
-        }
-        const yTop = (1 - mx) * (h / 2);
-        const yBot = (1 - mn) * (h / 2);
+        const yTop = (1 - mxArr[px]) * (h / 2);
+        const yBot = (1 - mnArr[px]) * (h / 2);
         ctx.moveTo(px + 0.5, yTop);
         ctx.lineTo(px + 0.5, Math.max(yTop + 1, yBot));
       }
@@ -458,23 +481,50 @@
       const slice = app.mono.subarray(startSample, startSample + sliceCount);
 
       const outFrames = Math.max(1, Math.round((slice.length / app.srcRate) * app.outRate));
-      const offCtx = new OfflineAudioContext(1, outFrames, app.outRate);
-      const srcBuf = offCtx.createBuffer(1, slice.length, app.srcRate);
-      srcBuf.copyToChannel(slice, 0);
+      const seq = ++app.rebuildSeq;
+      let cached = app.resampleCache;
+      if (
+        !cached ||
+        cached.mono !== app.mono ||
+        cached.srcRate !== app.srcRate ||
+        cached.startSample !== startSample ||
+        cached.sliceCount !== sliceCount ||
+        cached.outRate !== app.outRate
+      ) {
+        let baseSamples;
+        if (app.srcRate === app.outRate && outFrames === slice.length) {
+          baseSamples = new Float32Array(slice);
+        } else {
+          const offCtx = new OfflineAudioContext(1, outFrames, app.outRate);
+          const srcBuf = offCtx.createBuffer(1, slice.length, app.srcRate);
+          srcBuf.copyToChannel(slice, 0);
 
-      const node = offCtx.createBufferSource();
-      node.buffer = srcBuf;
-      node.connect(offCtx.destination);
-      node.start(0);
+          const node = offCtx.createBufferSource();
+          node.buffer = srcBuf;
+          node.connect(offCtx.destination);
+          node.start(0);
 
-      const rendered = await offCtx.startRendering();
-      const y = new Float32Array(rendered.getChannelData(0));
-
-      let peak = 0;
-      for (let i = 0; i < y.length; i++) {
-        const a = Math.abs(y[i]);
-        if (a > peak) peak = a;
+          const rendered = await offCtx.startRendering();
+          if (seq !== app.rebuildSeq) return;
+          baseSamples = new Float32Array(rendered.getChannelData(0));
+        }
+        let peak = 0;
+        for (let i = 0; i < baseSamples.length; i++) {
+          const a = Math.abs(baseSamples[i]);
+          if (a > peak) peak = a;
+        }
+        cached = app.resampleCache = {
+          mono: app.mono,
+          srcRate: app.srcRate,
+          startSample,
+          sliceCount,
+          outRate: app.outRate,
+          baseSamples,
+          peak
+        };
       }
+      const y = new Float32Array(cached.baseSamples);
+      const peak = cached.peak;
       const g = Math.pow(10, app.gainDb / 20) / (peak || 1);
       for (let i = 0; i < y.length; i++) y[i] *= g;
 
@@ -590,10 +640,23 @@
 
     async function loadFile(file) {
       if (!file) return;
-      const ac = getAudioCtx();
-      const buf = await file.arrayBuffer();
-      const decoded = await ac.decodeAudioData(buf);
+      const seq = ++app.loadSeq;
+      let decoded;
+      try {
+        const ac = getAudioCtx();
+        const buf = await file.arrayBuffer();
+        if (seq !== app.loadSeq) return;
+        decoded = await ac.decodeAudioData(buf);
+        if (seq !== app.loadSeq) return;
+      } catch (err) {
+        if (seq !== app.loadSeq) return;
+        $("stat-status").className = "badge-err";
+        $("stat-status").textContent = `Could not decode audio: ${err && err.message ? err.message : "unsupported format"}`;
+        return;
+      }
       app.mono = mixToMono(decoded);
+      app.wavePeaks = null;
+      app.resampleCache = null;
       app.srcRate = decoded.sampleRate;
       app.srcName = file.name || "shutter";
 
@@ -616,11 +679,14 @@
     }
 
     async function generate1kHz() {
+      ++app.loadSeq;
       const rate = app.outRate;
       const n = Math.floor(rate * 0.3);
       const mono = new Float32Array(n);
       for (let i = 0; i < n; i++) mono[i] = Math.sin((2 * Math.PI * 1000 * i) / rate);
       app.mono = mono;
+      app.wavePeaks = null;
+      app.resampleCache = null;
       app.srcRate = rate;
       app.srcName = "1khz_cal";
       app.startMs = 0;
