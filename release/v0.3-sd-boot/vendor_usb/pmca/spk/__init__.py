@@ -79,4 +79,69 @@ def decryptData(key, encryptedData):
 def encryptData(key, data):
  """Encrypts the apk data using the specified AES key"""
  aes = AES.new(key, AES.MODE_ECB)
- return b''.join(aes.encrypt(util.pad(c, constants.paddingSize)) for c in util.chunk(data, constants.blockSize))
+ mv = memoryview(data)
+ if mv.itemsize != 1:
+  mv = mv.cast('B')
+ total = len(mv)
+ if total == 0:
+  return b''
+ blockSize = constants.blockSize
+ padSize = constants.paddingSize
+ if padSize != 16 or blockSize <= 0 or (blockSize & 15):
+  return b''.join(aes.encrypt(util.pad(bytes(mv[i:i + blockSize]), padSize)) for i in range(0, total, blockSize))
+ if total <= blockSize and total <= 65536:
+  tailPad = 16 - (total & 15)
+  return aes.encrypt(bytes(mv) + bytes([tailPad]) * tailPad)
+ fullChunks, rem = divmod(total, blockSize)
+ tailPad = 16 - (rem & 15) if rem else 0
+ out = bytearray(fullChunks * (blockSize + 16) + rem + tailPad)
+ outMv = memoryview(out)
+ encFullPad = aes.encrypt(b'\x10' * 16) if (fullChunks or tailPad == 16) else b''
+ pos = 0
+ dst = 0
+ useOutput = True
+ for _ in range(fullChunks):
+  chunkMv = mv[pos:pos + blockSize]
+  if useOutput:
+   try:
+    aes.encrypt(chunkMv, output=outMv[dst:dst + blockSize])
+   except TypeError:
+    useOutput = False
+  if not useOutput:
+   try:
+    out[dst:dst + blockSize] = aes.encrypt(chunkMv)
+   except TypeError:
+    out[dst:dst + blockSize] = aes.encrypt(bytes(chunkMv))
+  dst += blockSize
+  out[dst:dst + 16] = encFullPad
+  dst += 16
+  pos += blockSize
+ if rem:
+  aligned = rem - (rem & 15)
+  if aligned:
+   chunkMv = mv[pos:pos + aligned]
+   if useOutput:
+    try:
+     aes.encrypt(chunkMv, output=outMv[dst:dst + aligned])
+    except TypeError:
+     useOutput = False
+   if not useOutput:
+    try:
+     out[dst:dst + aligned] = aes.encrypt(chunkMv)
+    except TypeError:
+     out[dst:dst + aligned] = aes.encrypt(bytes(chunkMv))
+   dst += aligned
+   pos += aligned
+  if tailPad == 16:
+   out[dst:dst + 16] = encFullPad
+  else:
+   lastBlk = bytes(mv[pos:total]) + bytes([tailPad]) * tailPad
+   if useOutput:
+    try:
+     aes.encrypt(lastBlk, output=outMv[dst:dst + 16])
+    except TypeError:
+     useOutput = False
+   if not useOutput:
+    out[dst:dst + 16] = aes.encrypt(lastBlk)
+ outMv.release()
+ return bytes(out)

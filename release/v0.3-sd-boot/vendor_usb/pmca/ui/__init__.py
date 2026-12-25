@@ -8,22 +8,62 @@ from tkinter.filedialog import askopenfilename
 from tkinter.simpledialog import Dialog
 
 class UiRoot(Tk):
+ _QUEUE_EVENT = '<<UiQueue>>'
+
  def __init__(self):
   Tk.__init__(self)
   self._queue = Queue()
-  self._processQueue()
+  self._queueLock = threading.Lock()
+  self._wakePending = False
+  try:
+   self.winfo_id()
+  except Exception:
+   pass
+  self.bind(self._QUEUE_EVENT, self._processQueue)
+  self.after(0, self._processQueue)
+
+ def _scheduleWakeup(self):
+  try:
+   self.event_generate(self._QUEUE_EVENT, when='tail')
+  except Exception:
+   try:
+    self.after(10, self._processQueue)
+   except Exception:
+    with self._queueLock:
+     self._wakePending = False
 
  def run(self, func):
   """Post functions to run them on the main thread"""
-  self._queue.put(func)
+  with self._queueLock:
+   self._queue.put(func)
+   if self._wakePending:
+    return
+   self._wakePending = True
+  self._scheduleWakeup()
 
- def _processQueue(self):
-  while True:
-   try:
-    self._queue.get(block=False)()
-   except Empty:
-    break
-  self.after(100, self._processQueue)
+ def _processQueue(self, event=None):
+  reschedule = False
+  try:
+   while True:
+    while True:
+     try:
+      func = self._queue.get(block=False)
+     except Empty:
+      break
+     func()
+    with self._queueLock:
+     if self._queue.empty():
+      self._wakePending = False
+      return
+  finally:
+   if self._wakePending:
+    with self._queueLock:
+     if self._queue.empty():
+      self._wakePending = False
+     else:
+      reschedule = True
+    if reschedule:
+     self._scheduleWakeup()
 
 
 class UiFrame(Frame):
