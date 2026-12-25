@@ -22,6 +22,8 @@ import re
 import struct
 import sys
 import zlib
+from array import array
+from collections.abc import Iterable
 from pathlib import Path
 
 SCHEMA = "zve10-look/1"
@@ -248,17 +250,23 @@ def _solve_3x3(A: list[list[float]], b: list[float]) -> list[float]:
     return [m[r][3] for r in range(3)]
 
 
-def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[float, float, float]]]:
+def parse_cube(lines: Iterable[str]) -> tuple[int, list[float], list[float], array]:
     size = 0
     dmin = [0.0, 0.0, 0.0]
     dmax = [1.0, 1.0, 1.0]
     title = None
-    entries: list[tuple[float, float, float]] = []
-    for raw in text.splitlines():
+    entries = array("d")  # flat RGB triples; far smaller than one tuple per entry
+    for raw in lines:
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
         toks = line.split()
+        if line[0] in "0123456789-." and len(toks) == 3:  # table row: skip the keyword checks
+            try:
+                entries.extend((float(toks[0]), float(toks[1]), float(toks[2])))
+            except ValueError:
+                pass
+            continue
         head = toks[0].upper()
         if head == "TITLE":
             title = line[5:].strip().strip('"')
@@ -276,14 +284,14 @@ def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[flo
             continue
         if len(toks) == 3:
             try:
-                entries.append((float(toks[0]), float(toks[1]), float(toks[2])))
+                entries.extend((float(toks[0]), float(toks[1]), float(toks[2])))
                 continue
             except ValueError:
                 pass
     if size < 2:
         raise ValueError("Missing or invalid LUT_3D_SIZE in .cube file")
-    if len(entries) != size * size * size:
-        raise ValueError(f".cube entry count {len(entries)} != {size}^3 ({size**3})")
+    if len(entries) != 3 * size * size * size:
+        raise ValueError(f".cube entry count {len(entries) // 3} != {size}^3 ({size**3})")
     return size, dmin, dmax, entries
 
 
@@ -291,7 +299,7 @@ def _eval_cube(
     size: int,
     dmin: list[float],
     dmax: list[float],
-    entries: list[tuple[float, float, float]],
+    entries: array,
     r: float,
     g: float,
     b: float,
@@ -310,9 +318,10 @@ def _eval_cube(
     dg = fg - g0
     db = fb - b0
 
-    def at(ri: int, gi: int, bi: int) -> tuple[float, float, float]:
+    def at(ri: int, gi: int, bi: int) -> array:
         # .cube standard order: R fastest, then G, then B slowest.
-        return entries[(bi * size + gi) * size + ri]
+        i = 3 * ((bi * size + gi) * size + ri)
+        return entries[i : i + 3]
 
     out = [0.0, 0.0, 0.0]
     for c_idx in range(3):
@@ -349,7 +358,8 @@ def _ycbcr_to_srgb(y: float, cb: float, cr: float) -> tuple[float, float, float]
 
 
 def convert_cube_to_recipe(cube_path: Path, look_id: str | None = None, name: str | None = None) -> dict:
-    size, dmin, dmax, entries = parse_cube(cube_path.read_text(encoding="utf-8", errors="replace"))
+    with cube_path.open(encoding="utf-8", errors="replace") as f:
+        size, dmin, dmax, entries = parse_cube(f)
     stem = cube_path.stem
     if not look_id:
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", stem).strip("-").lower() or "cube-look"
