@@ -7,14 +7,17 @@ No camera or USB access: the deployers run against an in-memory fake camera.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -268,6 +271,119 @@ class ReleaseWorkflowRefTests(unittest.TestCase):
             self.assertEqual(check("v-new"), 0)
             self.assertNotEqual(check("v-old"), 0)
             self.assertNotEqual(check("v-missing"), 0)
+
+
+SYNCED_DOCS = (
+    "DEPLOY_FOR_AGENT.md",
+    "DEPLOY_FOR_AGENT_EN.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md",
+    "docs/LUT_IMPORT_GUIDE.md",
+    "docs/MANUAL_INSTALL.md",
+    "docs/UPGRADE_AND_FAQ.md",
+)
+
+# Binaries that no manifest covers.
+PINNED_HASHES = {
+    "experimental/soft_skin_menu_fw200/SoftSkinMenu.mod":
+        "cb01b0365fe550f776161b5c57c140f173916a4b2cb8d975db6436a92ca48931",
+    "experimental/open_gate_fw200/zh/OpenGate32.mod":
+        "ece9dd1d58488da03de7d7191b29a6c252a349f0f43d0412cb7ebf5114674e0b",
+    "experimental/open_gate_fw200/en/OpenGate32.mod":
+        "0aabebf44edd8f039ca95a49df43d16df94758dd70c2f22247b1329bd8fe5fe4",
+    "experimental/remote_transfer_fw200/NativeT.mod":
+        "907e526c0c12eec9da272fca86107d06523558754073e22a2a95ef2ecf8ce369",
+}
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def manifest(path: Path) -> dict[str, str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {name: digest for digest, name in (line.split() for line in lines if line.strip())}
+
+
+class PinnedContentTests(unittest.TestCase):
+    """The cleanup must not move a single pinned byte or split a synced doc pair."""
+
+    def test_synced_doc_pairs_are_identical(self):
+        for doc in SYNCED_DOCS:
+            with self.subTest(doc):
+                self.assertEqual((ROOT / doc).read_bytes(), (SD_DIR / Path(doc).name).read_bytes())
+
+    def test_manifest_files_match(self):
+        for folder, count in ((SD_DIR, 19), (BETA_DIR, 7)):
+            pinned = manifest(folder / "MANIFEST.sha256")
+            self.assertEqual(len(pinned), count)
+            for name, digest in pinned.items():
+                with self.subTest(f"{folder.name}/{name}"):
+                    self.assertEqual(sha256((folder / name).read_bytes()), digest)
+
+    def test_unmanifested_binaries_match(self):
+        for name, digest in PINNED_HASHES.items():
+            with self.subTest(name):
+                self.assertEqual(sha256((ROOT / name).read_bytes()), digest)
+
+
+class ReleaseBuildTests(unittest.TestCase):
+    """Run the workflow's verify and build scripts on a copy of the tracked files."""
+
+    TAG = "v0.0.0-test"
+
+    @classmethod
+    def setUpClass(cls):
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build-and-release"]["steps"]
+        run = {s["name"]: s.get("run") for s in steps}
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.tree = Path(tmp.name)
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True
+        ).stdout.decode("utf-8").split("\0")
+        for name in filter(None, tracked):
+            target = cls.tree / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
+        for step in ("Verify v0.3-sd-boot payload checksums and synced docs",
+                     "Build deterministic release ZIPs and SHA256SUMS.txt"):
+            done = subprocess.run(
+                ["bash", "-c", run[step]], cwd=cls.tree, capture_output=True, text=True,
+                env={**os.environ, "RELEASE_TAG": cls.TAG},
+            )
+            if done.returncode:
+                raise AssertionError(f"{step} failed:\n{done.stdout}\n{done.stderr}")
+        cls.dist = cls.tree / "dist"
+
+    def zip_path(self, suffix: str) -> Path:
+        return self.dist / f"a7c-open-plugin-{self.TAG}-{suffix}.zip"
+
+    def test_five_zips_with_matching_sums(self):
+        suffixes = ("sd-boot", "sd-boot-en", "all-mods-zh", "all-mods-en", "optional-mods")
+        self.assertEqual(sorted(self.dist.glob("*.zip")), sorted(map(self.zip_path, suffixes)))
+        sums = manifest(self.dist / "SHA256SUMS.txt")
+        self.assertEqual(sums, {p.name: sha256(p.read_bytes()) for p in self.dist.glob("*.zip")})
+        for path in self.dist.glob("*.zip"):
+            with zipfile.ZipFile(path) as zf:
+                self.assertIsNone(zf.testzip())
+                self.assertFalse([n for n in zf.namelist() if "__pycache__" in n], path.name)
+
+    def test_sd_boot_zips_satisfy_their_own_manifest(self):
+        for suffix in ("sd-boot", "sd-boot-en"):
+            with self.subTest(suffix), zipfile.ZipFile(self.zip_path(suffix)) as zf:
+                lines = zf.read("v0.3-sd-boot/MANIFEST.sha256").decode("utf-8").split("\n")
+                for digest, name in (line.split() for line in lines if line):
+                    self.assertEqual(sha256(zf.read(f"v0.3-sd-boot/{name}")), digest, name)
+
+    def test_all_mods_zips_hold_every_manifest_mod(self):
+        pinned = manifest(SD_DIR / "MANIFEST.sha256")
+        for lang, folder in (("zh", "sd_card_files/mods/"), ("en", "sd_card_files_en/mods/")):
+            with self.subTest(lang), zipfile.ZipFile(self.zip_path(f"all-mods-{lang}")) as zf:
+                expected = {f"mods/{n[len(folder):]}": d for n, d in pinned.items() if n.startswith(folder)}
+                self.assertEqual(len(expected), 6)
+                self.assertEqual({n: sha256(zf.read(n)) for n in zf.namelist()}, expected)
 
 
 if __name__ == "__main__":

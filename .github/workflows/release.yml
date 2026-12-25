@@ -40,18 +40,16 @@ jobs:
           echo "cb01b0365fe550f776161b5c57c140f173916a4b2cb8d975db6436a92ca48931  experimental/soft_skin_menu_fw200/SoftSkinMenu.mod" | sha256sum -c -
           echo "ece9dd1d58488da03de7d7191b29a6c252a349f0f43d0412cb7ebf5114674e0b  experimental/open_gate_fw200/zh/OpenGate32.mod" | sha256sum -c -
           echo "0aabebf44edd8f039ca95a49df43d16df94758dd70c2f22247b1329bd8fe5fe4  experimental/open_gate_fw200/en/OpenGate32.mod" | sha256sum -c -
-          cmp -s DEPLOY_FOR_AGENT.md release/v0.3-sd-boot/DEPLOY_FOR_AGENT.md
-          cmp -s DEPLOY_FOR_AGENT_EN.md release/v0.3-sd-boot/DEPLOY_FOR_AGENT_EN.md
-          cmp -s docs/MANUAL_INSTALL.md release/v0.3-sd-boot/MANUAL_INSTALL.md
+          for doc in DEPLOY_FOR_AGENT.md DEPLOY_FOR_AGENT_EN.md LICENSE NOTICE THIRD_PARTY_NOTICES.md \
+              docs/LUT_IMPORT_GUIDE.md docs/MANUAL_INSTALL.md docs/UPGRADE_AND_FAQ.md; do
+            cmp -s "${doc}" "release/v0.3-sd-boot/${doc##*/}" || { echo "out of sync: ${doc}" >&2; exit 1; }
+          done
+          # -B: no __pycache__ may land in the folder that gets zipped.
+          python3 -B -c 'import sys; sys.path.insert(0, "release/v0.3-sd-boot"); import deploy_a7c_sd_boot as d; [d.load_and_verify_all(lang=x) for x in ("zh", "en")]'
 
       - name: Build deterministic release ZIPs and SHA256SUMS.txt
         run: |
           set -euo pipefail
-          ZIP_ZH="a7c-open-plugin-${RELEASE_TAG}-sd-boot.zip"
-          ZIP_EN="a7c-open-plugin-${RELEASE_TAG}-sd-boot-en.zip"
-          MODS_ZH="a7c-open-plugin-${RELEASE_TAG}-all-mods-zh.zip"
-          MODS_EN="a7c-open-plugin-${RELEASE_TAG}-all-mods-en.zip"
-          OPT_ZIP="a7c-open-plugin-${RELEASE_TAG}-optional-mods.zip"
           mkdir -p dist
           python3 - <<'PY'
           import os, zipfile
@@ -73,8 +71,6 @@ jobs:
                   for p in sorted(src.rglob("*")):
                       if p.is_dir():
                           continue
-                      if "__pycache__" in p.parts or "sd_boot_logs" in p.parts or ".venv" in p.parts:
-                          continue
                       rel = p.relative_to(src).as_posix()
                       if rel.startswith("sd_card_files_en/"):
                           continue
@@ -92,29 +88,15 @@ jobs:
                       zf.write(p, arcname=f"v0.3-sd-boot/{rel}")
               print(f"Built {out} ({out.stat().st_size} bytes)")
 
-          core_mods = (
-              "AspectCrop.mod",
-              "LookPicker.mod",
-              "MenuTouchFull.mod",
-              "RearLcd60fps.mod",
-              "ScreenCal.mod",
-              "ShutterSound.mod",
-          )
-
           write_sd_boot_zip(Path("dist") / f"a7c-open-plugin-{tag}-sd-boot.zip", english=False)
           write_sd_boot_zip(Path("dist") / f"a7c-open-plugin-{tag}-sd-boot-en.zip", english=True)
 
-          mods_zh_out = Path("dist") / f"a7c-open-plugin-{tag}-all-mods-zh.zip"
-          with zipfile.ZipFile(mods_zh_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-              for mod_name in core_mods:
-                  zf.write(src / "sd_card_files" / "mods" / mod_name, arcname=f"mods/{mod_name}")
-          print(f"Built {mods_zh_out} ({mods_zh_out.stat().st_size} bytes)")
-
-          mods_en_out = Path("dist") / f"a7c-open-plugin-{tag}-all-mods-en.zip"
-          with zipfile.ZipFile(mods_en_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-              for mod_name in core_mods:
-                  zf.write(src / "sd_card_files_en" / "mods" / mod_name, arcname=f"mods/{mod_name}")
-          print(f"Built {mods_en_out} ({mods_en_out.stat().st_size} bytes)")
+          for lang, folder in (("zh", "sd_card_files"), ("en", "sd_card_files_en")):
+              mods_out = Path("dist") / f"a7c-open-plugin-{tag}-all-mods-{lang}.zip"
+              with zipfile.ZipFile(mods_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                  for mod in sorted((src / folder / "mods").glob("*.mod")):
+                      zf.write(mod, arcname=f"mods/{mod.name}")
+              print(f"Built {mods_out} ({mods_out.stat().st_size} bytes)")
 
           og_dir = Path("experimental/open_gate_fw200")
           ss_dir = Path("experimental/soft_skin_menu_fw200")
@@ -127,18 +109,12 @@ jobs:
               zf.write(ss_dir / "SoftSkinMenu.mod", arcname="SoftSkinMenu/mods/SoftSkinMenu.mod")
           print(f"Built {opt_out} ({opt_out.stat().st_size} bytes)")
           PY
-          (cd dist && sha256sum "${ZIP_ZH}" "${ZIP_EN}" "${MODS_ZH}" "${MODS_EN}" "${OPT_ZIP}" > SHA256SUMS.txt)
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         run: |
           set -euo pipefail
-          ZIP_ZH="a7c-open-plugin-${RELEASE_TAG}-sd-boot.zip"
-          ZIP_EN="a7c-open-plugin-${RELEASE_TAG}-sd-boot-en.zip"
-          MODS_ZH="a7c-open-plugin-${RELEASE_TAG}-all-mods-zh.zip"
-          MODS_EN="a7c-open-plugin-${RELEASE_TAG}-all-mods-en.zip"
-          OPT_ZIP="a7c-open-plugin-${RELEASE_TAG}-optional-mods.zip"
-
           python3 - <<'PY'
           import os, textwrap
           from pathlib import Path
@@ -224,12 +200,7 @@ jobs:
 
           - **GitHub Issues（推荐）**：[提交问题或功能建议](https://github.com/waisiwei17/sony-a7c-open-plugin/issues)
           - **作者微信号**：`wxid_otx86wdj4kxe22`（添加请备注 `a7c`）
-          - **微信讨论组（1 群快满，推荐新成员优先加 2 群）**：
-
-          <table><tr>
-          <td align="center"><strong>1 群：`a7c-open-plugin`（快满）</strong><br><img src="https://raw.githubusercontent.com/waisiwei17/sony-a7c-open-plugin/main/docs/assets/wechat_group_qr.jpg" width="220" alt="微信讨论组 1 群 a7c-open-plugin" /></td>
-          <td align="center"><strong>2 群：`a7c-open-plugin (2)`（推荐新入群）</strong><br><img src="https://raw.githubusercontent.com/waisiwei17/sony-a7c-open-plugin/main/docs/assets/wechat_group_2_qr.jpg" width="220" alt="微信讨论组 2 群 a7c-open-plugin (2)" /></td>
-          </tr></table>
+          - **微信讨论组**：群二维码会过期，请以 [README 讨论组章节](https://github.com/waisiwei17/sony-a7c-open-plugin/blob/main/README.md#-反馈问题bug-与讨论组) 为准
 
           ---
 
@@ -309,28 +280,19 @@ jobs:
 
           - **GitHub Issues**: [Open an Issue](https://github.com/waisiwei17/sony-a7c-open-plugin/issues)
           - **Author WeChat**: `wxid_otx86wdj4kxe22` (note `a7c`)
-          - **WeChat Discussion Groups (Group 1 nearly full — Group 2 recommended for new members)**:
-
-          <table><tr>
-          <td align="center"><strong>Group 1: `a7c-open-plugin` (nearly full)</strong><br><img src="https://raw.githubusercontent.com/waisiwei17/sony-a7c-open-plugin/main/docs/assets/wechat_group_qr.jpg" width="220" alt="WeChat Group 1 a7c-open-plugin" /></td>
-          <td align="center"><strong>Group 2: `a7c-open-plugin (2)` (recommended)</strong><br><img src="https://raw.githubusercontent.com/waisiwei17/sony-a7c-open-plugin/main/docs/assets/wechat_group_2_qr.jpg" width="220" alt="WeChat Group 2 a7c-open-plugin (2)" /></td>
-          </tr></table>
+          - **WeChat Discussion Groups**: QR codes expire; see the [live README section](https://github.com/waisiwei17/sony-a7c-open-plugin/blob/main/README_EN.md#-bug-reports-contact--discussion-group)
           """)
           Path("dist/RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           PY
 
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" "dist/${ZIP_ZH}" "dist/${ZIP_EN}" "dist/${MODS_ZH}" "dist/${MODS_EN}" "dist/${OPT_ZIP}" "dist/SHA256SUMS.txt" --clobber
-            gh release edit "${RELEASE_TAG}" \
-              --draft=false \
-              --prerelease=false \
-              --latest \
-              --title "Sony α7C FW 2.00 SD-Boot ${RELEASE_TAG} (英文版体验优化 / PR #13 源码合入 / 英文音效工坊)" \
-              --notes-file dist/RELEASE_NOTES.md
-          else
-            gh release create "${RELEASE_TAG}" "dist/${ZIP_ZH}" "dist/${ZIP_EN}" "dist/${MODS_ZH}" "dist/${MODS_EN}" "dist/${OPT_ZIP}" "dist/SHA256SUMS.txt" \
-              --target "$(git rev-parse HEAD)" \
-              --latest \
-              --title "Sony α7C FW 2.00 SD-Boot ${RELEASE_TAG} (英文版体验优化 / PR #13 源码合入 / 英文音效工坊)" \
-              --notes-file dist/RELEASE_NOTES.md
+          # A missing release starts as a draft so watchers never see it without assets.
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" --draft --target "$(git rev-parse HEAD)" --title "${RELEASE_TAG}" --notes ""
           fi
+          gh release upload "${RELEASE_TAG}" dist/*.zip dist/SHA256SUMS.txt --clobber
+          gh release edit "${RELEASE_TAG}" \
+            --draft=false \
+            --prerelease=false \
+            --latest \
+            --title "Sony α7C FW 2.00 SD-Boot ${RELEASE_TAG} (英文版体验优化 / PR #13 源码合入 / 英文音效工坊)" \
+            --notes-file dist/RELEASE_NOTES.md
