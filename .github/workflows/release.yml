@@ -22,6 +22,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Verify HEAD matches the release tag
+        run: |
+          set -euo pipefail
+          TAG_COMMIT="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          [ "$TAG_COMMIT" = "$HEAD_COMMIT" ] || { echo "HEAD ${HEAD_COMMIT} is not tag ${RELEASE_TAG} (${TAG_COMMIT})" >&2; exit 1; }
 
       - name: Verify v0.3-sd-boot payload checksums and synced docs
         run: |
@@ -319,6 +329,7 @@ jobs:
               --notes-file dist/RELEASE_NOTES.md
           else
             gh release create "${RELEASE_TAG}" "dist/${ZIP_ZH}" "dist/${ZIP_EN}" "dist/${MODS_ZH}" "dist/${MODS_EN}" "dist/${OPT_ZIP}" "dist/SHA256SUMS.txt" \
+              --target "$(git rev-parse HEAD)" \
               --latest \
               --title "Sony α7C FW 2.00 SD-Boot ${RELEASE_TAG} (英文版体验优化 / PR #13 源码合入 / 英文音效工坊)" \
               --notes-file dist/RELEASE_NOTES.md

@@ -720,13 +720,21 @@ def _upload_and_verify_boot_file(camera, dest: str, data: bytes) -> dict:
     }
 
 
-def _collect_readonly_status(camera) -> dict:
-    preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
-    preload_txt = (
-        bytes(preload_raw).decode("utf-8", errors="replace")
-        if preload_st in (0, 1) and preload_raw is not None
-        else None
+def _read_preload_fail_closed(camera) -> tuple[int, str | None]:
+    """Read /etc/ld.so.preload. Returns text None only when `ls` proves the file is absent."""
+    st, raw = read_path_filecontrol(camera, PRELOAD_PATH)
+    if st == 1 and raw is not None:
+        return st, bytes(raw).decode("utf-8", errors="replace")
+    ls = exec_readonly_shell(camera.dev, "preload_ls", f"ls -la {PRELOAD_PATH} 2>&1")
+    if ls["exit_code"] != 0 and "No such file" in ls["output"]:
+        return st, None
+    raise RuntimeError(
+        f"FileControl READ {PRELOAD_PATH} failed (status={st!r}) and absence is not proven: {ls['output']!r}"
     )
+
+
+def _collect_readonly_status(camera) -> dict:
+    preload_st, preload_txt = _read_preload_fail_closed(camera)
     return {
         "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
         "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", "ls -la /setting/a7c_boot 2>&1"),
@@ -815,12 +823,7 @@ def run_session(
             kver = exec_readonly_shell(camera.dev, "proc_version", "busybox cat /proc/version")
             mounts = exec_readonly_shell(camera.dev, "proc_mounts", "busybox cat /proc/mounts")
             zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", "ls -la /setting/zvc/zvc-boot.sh 2>&1")
-            preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
-            preload_txt = (
-                bytes(preload_raw).decode("utf-8", errors="replace")
-                if preload_st in (0, 1) and preload_raw is not None
-                else None
-            )
+            preload_st, preload_txt = _read_preload_fail_closed(camera)
             record["preflight"] = {
                 "proc_version": kver,
                 "proc_mounts": mounts,
@@ -876,20 +879,20 @@ def run_session(
 
             if mode == "uninstall":
                 cleaned = remove_from_ld_so_preload(preload_txt)
-                if cleaned is None:
-                    print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
-                    _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
-                else:
+                if cleaned is not None:
                     info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned.encode("utf-8"))
                     _run_boot_shell(camera.dev, "chmod_preload", f"busybox chmod 644 {PRELOAD_PATH}")
                     record["uploads"].append(info)
+                elif preload_txt is not None:
+                    print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
+                    _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
                 print(f"[a7c-sd-boot] Removing {BOOT_DIR} and {DISABLE_TMP}...", flush=True)
                 _run_boot_shell(camera.dev, "rm_boot_dir", f"busybox rm -rf {BOOT_DIR} {DISABLE_TMP}")
                 _run_boot_shell(camera.dev, "sync_uninstall", "busybox sync")
                 status_after = _collect_readonly_status(camera)
                 record["status_after"] = status_after
-                ptxt = status_after["ld_so_preload_fc"].get("text") or ""
-                if PRELOAD_LINE in ptxt:
+                ptxt = status_after["ld_so_preload_fc"]["text"]
+                if ptxt is not None and PRELOAD_LINE in ptxt:
                     raise RuntimeError(f"{PRELOAD_LINE} still present after uninstall!")
                 boot_ls = status_after["boot_dir_ls"].get("output", "")
                 if "a7c_bootd.elf" in boot_ls or "a7c_preload.so" in boot_ls:
