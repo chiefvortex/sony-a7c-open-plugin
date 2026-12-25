@@ -38,17 +38,45 @@ def parsePostData(data):
  """
  return json.loads(data.decode('latin1'))
 
+_CIC_CACHE = {}
+_INSTALL_JSON_CACHE = {}
+_EMPTY_JSON_RESPONSE = b'{"actions": []}'
+
 def getXpdResponse(correlation, url):
  """Creates an xpd file which points the camera to the supplied portal url"""
+ if type(url) is str:
+  cic = _CIC_CACHE.get(url)
+  if cic is None:
+   cic = xpd.calculateChecksum(url.encode('latin1'))
+   if len(_CIC_CACHE) >= 64:
+    _CIC_CACHE.pop(next(iter(_CIC_CACHE)))
+   _CIC_CACHE[url] = cic
+  if (type(correlation) is str
+    and '\n' not in url and '\r' not in url and '%' not in url
+    and '\n' not in correlation and '\r' not in correlation and '%' not in correlation):
+   try:
+    return ('[%s]\nTCD = %s\nTKN = %s\nCIC = %s\n\n' % (
+     xpd.constants.sectionName, url, correlation, cic
+    )).encode('latin1')
+   except UnicodeEncodeError:
+    pass
+ else:
+  cic = xpd.calculateChecksum(url.encode('latin1'))
  return xpd.dump({
   'TCD': url,
   'TKN': correlation,
-  'CIC': xpd.calculateChecksum(url.encode('latin1'))
+  'CIC': cic,
  })
 
 def getJsonInstallResponse(appName, spkUrl):
  """Creates the response that has to be returned by the portal url to install the given app"""
- return json.dumps({"actions": [{
+ cacheable = type(appName) is str and type(spkUrl) is str
+ if cacheable:
+  key = (appName, spkUrl)
+  cached = _INSTALL_JSON_CACHE.get(key)
+  if cached is not None:
+   return cached
+ res = json.dumps({"actions": [{
   "command": "dlandinstall",
   "args": spkUrl,
   "attrs": [{
@@ -56,7 +84,12 @@ def getJsonInstallResponse(appName, spkUrl):
    "attrvalue": appName,
   }],
  }]}).encode('latin1')
+ if cacheable:
+  if len(_INSTALL_JSON_CACHE) >= 64:
+   _INSTALL_JSON_CACHE.pop(next(iter(_INSTALL_JSON_CACHE)))
+  _INSTALL_JSON_CACHE[key] = res
+ return res
 
 def getJsonResponse():
  """Creates the response that has to be returned by the portal url if no more actions have to be taken"""
- return json.dumps({"actions": []}).encode('latin1')
+ return _EMPTY_JSON_RESPONSE
