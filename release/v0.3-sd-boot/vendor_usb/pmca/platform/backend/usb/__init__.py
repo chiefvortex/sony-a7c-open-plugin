@@ -60,15 +60,17 @@ class UsbPlatformBackend(ShellPlatformBackend, FilePlatformBackend, MemoryPlatfo
   return r.result
 
  def start(self):
-  for i in range(10):
+  delay = 0.05
+  for i in range(21):
    try:
     self._req(b'TEST')
-    break
+    return
    except (InvalidCommandException, UnknownMscException):
     pass
-   time.sleep(.5)
-  else:
-   raise Exception('Shell not connected')
+   if i < 20:
+    time.sleep(delay)
+    delay = min(delay + 0.05, 0.25)
+  raise Exception('Shell not connected')
 
  def interactiveShell(self, conn):
   self._req(b'SHEL')

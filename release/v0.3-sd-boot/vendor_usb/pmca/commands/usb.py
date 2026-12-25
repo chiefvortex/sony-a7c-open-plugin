@@ -278,12 +278,13 @@ def installCommand(driverName=None, apkFile=None, appPackage=None, outFile=None)
     print('Error: This camera does not support apps. Please check the compatibility list.')
     return
    device = None
+   ptp_drv = driver.filterByClass(USB_CLASS_PTP) if hasattr(driver, 'filterByClass') else driver
 
    print('Waiting for camera to switch...')
-   for i in range(10):
-    time.sleep(.5)
+   for i in range(50):
+    time.sleep(.1)
     try:
-     devices = list(listDevices(driver, True))
+     devices = list(listDevices(ptp_drv, True))
      if len(devices) == 1 and isinstance(devices[0], SonyAppInstallDevice):
       device = devices[0]
       break
@@ -394,13 +395,14 @@ def firmwareUpdateCommandInternal(driver, device, file, offset, size, complete=N
   dev.switchMode()
 
   device = None
+  msc_drv = driver.filterByClass(USB_CLASS_MSC) if hasattr(driver, 'filterByClass') else driver
   print('')
   print('Waiting for camera to switch...')
   print('Please follow the instructions on the camera screen.')
-  for i in range(60):
-   time.sleep(.5)
+  for i in range(300):
+   time.sleep(.1)
    try:
-    devices = list(listDevices(driver, True))
+    devices = list(listDevices(msc_drv, True))
     if len(devices) == 1 and isinstance(devices[0], SonyUpdaterDevice):
      device = devices[0]
      break
@@ -439,15 +441,15 @@ def guessFirmwareCommand(file, driverName=None):
     infos = zip.infolist()
     print('Trying %d firmware images' % len(infos))
     for info in infos:
-     data = zip.read(info)
-     try:
-      dev.init()
-      dev.checkGuard(io.BytesIO(data), len(data))
-      break
-     except Exception as e:
-      if 'Invalid model' not in str(e):
-       print(e)
+     with zip.open(info) as zf:
+      try:
+       dev.init()
+       dev.checkGuard(zf, info.file_size)
        break
+      except Exception as e:
+       if 'Invalid model' not in str(e):
+        print(e)
+        break
     else:
      print('Fail: No matching file found')
      return
