@@ -26,6 +26,9 @@ iokit.IOServiceMatching.restype = c_void_p
 iokit.IOServiceGetMatchingServices.argtypes = [c_void_p, c_void_p, c_void_p]
 iokit.IOServiceGetMatchingServices.restype = c_void_p
 
+iokit.IOIteratorNext.argtypes = [c_void_p]
+iokit.IOIteratorNext.restype = c_void_p
+
 iokit.IORegistryEntryGetParentEntry.argtypes = [c_void_p, c_char_p, c_void_p]
 iokit.IORegistryEntryGetParentEntry.restype = c_uint
 
@@ -99,7 +102,7 @@ class MscContext(BaseUsbContext):
 
 
 def isMscDriverAvailable():
- return _isKextLoaded() or _isKextInstalled()
+ return _isKextInstalled() and _isKextLoaded()
 
 
 def _isKextInstalled():
@@ -109,14 +112,19 @@ def _isKextInstalled():
  return False
 
 def _isKextLoaded():
- loaded = False
  infos = iokit.KextManagerCopyLoadedKextInfo(0, 0)
+ if not infos:
+  return False
 
+ loaded = False
  for name in kextNames.values():
   key = cf.CFStringCreateWithCString(0, name, 0)
-  if cf.CFDictionaryContainsKey(infos, key):
-   loaded = True
-  cf.CFRelease(key)
+  if key:
+   if cf.CFDictionaryContainsKey(infos, key):
+    loaded = True
+   cf.CFRelease(key)
+   if loaded:
+    break
 
  cf.CFRelease(infos)
  return loaded
@@ -150,14 +158,17 @@ def _listDevices(vendor):
   if not service:
    break
   device = _getParent(service, b'IOUSBDevice')
+  if not device or device.value in devices:
+   continue
   for kextName in kextNames.values():
    driver = _getParent(service, kextName.replace(b'.', b'_'))
-   if device and driver and device.value not in devices:
+   if driver:
     devices.add(device.value)
     vid = _getProperty(device, b'idVendor')
     pid = _getProperty(device, b'idProduct')
     if vid == vendor:
      yield UsbDeviceHandle(driver, vid, pid)
+    break
  iokit.IOObjectRelease(itr)
 
 
@@ -208,4 +219,4 @@ class _MscDriver(BaseMscDriver):
  def sendReadCommand(self, command, size):
   buffer = (c_ubyte * size)()
   sense = self._send(command, kSCSIDataTransfer_FromTargetToInitiator, buffer)
-  return sense, bytes(bytearray(buffer))
+  return sense, b'' if size == 0 else string_at(buffer, size)

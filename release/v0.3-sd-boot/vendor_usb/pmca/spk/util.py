@@ -4,11 +4,16 @@ from ..util import *
 def pad(data, size):
  """Applies PKCS#7 padding to the supplied string"""
  n = size - len(data) % size
- return data + n * dump8(n)
+ if n > 255:
+  return data + n * dump8(n)
+ return data + bytes([n]) * n
 
 def unpad(data):
  """Removes PKCS#7 padding from the supplied string"""
- return data[:-parse8(data[-1:])]
+ if not data:
+  return parse8(data)
+ pad = ord(data[-1:])
+ return data[:-pad]
 
 def chunk(data, size):
  """Splits a string in chunks of the given size"""

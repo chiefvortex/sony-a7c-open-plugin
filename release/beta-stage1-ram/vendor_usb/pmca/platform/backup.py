@@ -45,11 +45,16 @@ class CompoundBackupProp(BaseBackupProp):
   return b''.join(prop.read() for prop in self._props)
 
  def write(self, data):
-  if len(data) != self.size:
+  mv = memoryview(data)
+  if mv.itemsize != 1:
+   mv = mv.cast('B')
+  if len(mv) != self.size:
    raise Exception('Wrong size')
+  offset = 0
   for prop in self._props:
-   prop.write(data[:prop.size])
-   data = data[prop.size:]
+   end = offset + prop.size
+   prop.write(bytes(mv[offset:end]))
+   offset = end
 
 
 class BackupDataInterface(abc.ABC):
@@ -69,14 +74,35 @@ class BackupDataInterface(abc.ABC):
 class BackupPlatformDataInterface(BackupDataInterface):
  def __init__(self, backend):
   self.backend = backend
+  self._backup = None
+  self._backupFailed = False
+
+ def _getBackup(self):
+  if self._backup is None and not self._backupFailed:
+   getBackupData = getattr(self.backend, 'getBackupData', None)
+   if callable(getBackupData):
+    try:
+     self._backup = BackupFile(io.BytesIO(getBackupData()))
+    except Exception:
+     self._backupFailed = True
+   else:
+    self._backupFailed = True
+  return self._backup
 
  def getRegion(self):
   return self.backend.getBackupStatus()[0x14:].decode('latin1').rstrip('\0')
 
  def readProp(self, id):
+  backup = self._getBackup()
+  if backup is not None:
+   try:
+    return backup.getProperty(id).data
+   except Exception:
+    pass
   return self.backend.readBackup(id)
 
  def writeProp(self, id, data):
+  self._backup = None
   self.backend.writeBackup(id, data)
 
 
@@ -109,12 +135,15 @@ class BackupPlatformFileDataInterface(BackupFileDataInterface):
   self.file = io.BytesIO(self.backend.getBackupData())
   super(BackupPlatformFileDataInterface, self).__init__(self.file)
 
- def apply(self):
+ def _writeAndVerify(self, verify=True):
   self.updateChecksum()
   data = self.file.getvalue()
   self.backend.setBackupData(data)
-  if self.backend.getBackupData()[0x100:self.getSize()] != data[0x100:self.getSize()]:
+  if verify and self.backend.getBackupData()[0x100:self.getSize()] != data[0x100:self.getSize()]:
    raise Exception('Cannot overwrite backup')
+
+ def apply(self):
+  self._writeAndVerify(True)
 
 
 class BackupPatchDataInterface(BackupPlatformFileDataInterface):
@@ -142,16 +171,26 @@ class BackupPatchDataInterface(BackupPlatformFileDataInterface):
   if not self.patch:
    return
 
+  changed = False
   patchAttr = {}
   for id, data in self.patch.items():
    p = self.backup.getProperty(id)
-   if p.data != data and p.attr & 1:
+   if p.data == data:
+    continue
+   changed = True
+   if p.attr & 1:
     patchAttr[id] = p.attr
     self.backup.setPropertyAttr(id, p.attr & ~1)
    self.backup.setProperty(id, data)
 
+  if not changed:
+   return
+
   try:
-   super(BackupPatchDataInterface, self).apply()
+   if patchAttr:
+    self._writeAndVerify(False)
+   else:
+    super(BackupPatchDataInterface, self).apply()
   finally:
    if patchAttr:
     for id, attr in patchAttr.items():

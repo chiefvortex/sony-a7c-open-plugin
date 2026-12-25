@@ -1,4 +1,5 @@
 import select
+import time
 
 from . import *
 
@@ -50,19 +51,29 @@ class SenserPlatformBackend(ShellPlatformBackend, FilePlatformBackend, MemoryPla
   if not conn:
    return
 
+  idle_delay = 0.0
   try:
    while True:
-    ready = select.select([conn], [conn], [], 0)
-
-    if ready[1]:
-     d = self.dev.dev.readTerminal()
-     conn.sendall(d)
-
-    if ready[0]:
-     d = conn.recv(0x40)
+    eof = False
+    while select.select([conn], [], [], idle_delay)[0]:
+     idle_delay = 0.0
+     d = conn.recv(4096)
      if d == b'':
+      eof = True
       break
      self.dev.dev.writeTerminal(d)
+    if eof:
+     break
+
+    t0 = time.monotonic()
+    d = self.dev.dev.readTerminal()
+    if d:
+     idle_delay = 0.0
+     conn.sendall(d)
+    elif time.monotonic() - t0 < 0.002:
+     idle_delay = 0.005 if idle_delay == 0.0 else min(idle_delay * 1.5, 0.025)
+    else:
+     idle_delay = 0.0
 
   except (ConnectionError, KeyboardInterrupt):
    pass
