@@ -9,12 +9,17 @@ echo ===========================================================================
 echo.
 
 set "PY_CMD="
-where python >nul 2>nul && set "PY_CMD=python"
-if not defined PY_CMD (
-    where py >nul 2>nul && set "PY_CMD=py -3"
+where python >nul 2>nul && (
+    python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY_CMD=python"
 )
 if not defined PY_CMD (
-    echo [ERROR] Python 3.10+ not found. Please install Python 3 from python.org first.
+    where py >nul 2>nul && (
+        py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY_CMD=py -3"
+    )
+)
+if not defined PY_CMD (
+    echo [ERROR] Python 3.10+ not found ^(Windows Store python.exe stub or Python ^< 3.10 ignored^).
+    echo         Please install Python 3.10+ from python.org first.
     pause
     exit /b 1
 )
@@ -22,11 +27,32 @@ if not defined PY_CMD (
 if not exist ".venv\Scripts\python.exe" (
     echo [SETUP] Creating .venv and installing minimal dependencies...
     %PY_CMD% -m venv .venv
-    ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+    if errorlevel 1 (
+        echo [ERROR] Failed to create Python virtual environment ^(.venv^).
+        pause
+        exit /b 1
+    )
+    if not exist ".venv\Scripts\python.exe" (
+        echo [ERROR] Virtual environment interpreter .venv\Scripts\python.exe was not created.
+        pause
+        exit /b 1
+    )
+    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
     if errorlevel 1 (
         echo [RETRY] Retrying pip install with Tsinghua mirror...
-        ".venv\Scripts\python.exe" -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+        ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+        if errorlevel 1 (
+            echo [ERROR] Failed to install dependencies from requirements.txt.
+            pause
+            exit /b 1
+        )
     )
+)
+
+if not exist ".venv\Scripts\python.exe" (
+    echo [ERROR] Virtual environment interpreter .venv\Scripts\python.exe is missing.
+    pause
+    exit /b 1
 )
 
 :MENU
@@ -50,9 +76,18 @@ if "%CHOICE%"=="1" (
 if "%CHOICE%"=="2" (
     set "SDROOT="
     set /p SDROOT=Enter SD card drive ^(e.g. F or F:\^): 
+    if defined SDROOT set "SDROOT=!SDROOT:"=!"
+    set "_SDTMP=!SDROOT!"
+    set "SDROOT="
+    if defined _SDTMP (
+        for /f "tokens=* delims= " %%A in ("!_SDTMP!") do set "SDROOT=%%A"
+    )
     if defined SDROOT (
-        set "SDROOT=!SDROOT:"=!"
         if "!SDROOT:~-1!"=="\" set "SDROOT=!SDROOT:~0,-1!"
+    )
+    if not defined SDROOT (
+        echo [ERROR] SD card drive or directory path cannot be empty.
+        goto DONE
     )
     ".venv\Scripts\python.exe" -B deploy_a7c_sd_boot.py --mode prepare-sd --sd-dir "!SDROOT!"
     goto DONE
