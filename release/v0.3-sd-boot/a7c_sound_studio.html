@@ -609,34 +609,157 @@
       $("lbl-dur").textContent = "300 ms";
       $("file-info").textContent = `已生成 1 kHz 采样率校准音 (${rate} Hz, 300 ms)`;
       updateOutFilename();
-      await rebuildBin();
+      ++playSrcGen;
+      stopActiveSource();
+      scheduledMono = app.mono;
+      rebuildDirtyFlag = true;
+      await flushRebuild();
     }
 
-    function playFloatArray(samples, rate) {
-      const ac = getAudioCtx();
-      const buf = ac.createBuffer(1, samples.length, rate);
-      buf.copyToChannel(samples, 0);
+    let rebuildRafId = null;
+    let rebuildMicroQueued = false;
+    let rebuildDirtyFlag = false;
+    let rebuildInFlight = null;
+    let scheduledMono = null;
+    let activeSrc = null;
+    let camBufCache = null;
+    let playSrcGen = 0;
+
+    function cancelRebuildRaf() {
+      if (rebuildRafId !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rebuildRafId);
+        }
+        rebuildRafId = null;
+      }
+      rebuildMicroQueued = false;
+    }
+
+    function runRebuildLoop() {
+      if (!rebuildInFlight) {
+        rebuildInFlight = (async () => {
+          try {
+            while (rebuildDirtyFlag) {
+              rebuildDirtyFlag = false;
+              await rebuildBin();
+            }
+          } finally {
+            rebuildInFlight = null;
+          }
+        })();
+      }
+      return rebuildInFlight;
+    }
+
+    function scheduleRebuild() {
+      scheduledMono = app.mono;
+      rebuildDirtyFlag = true;
+      if (rebuildRafId !== null || rebuildMicroQueued) return;
+      if (typeof requestAnimationFrame === "function") {
+        let fired = false;
+        const id = requestAnimationFrame(() => {
+          fired = true;
+          rebuildRafId = null;
+          if (app.mono !== scheduledMono) {
+            rebuildDirtyFlag = false;
+            return;
+          }
+          if (rebuildDirtyFlag) runRebuildLoop();
+        });
+        if (!fired) rebuildRafId = id;
+      } else {
+        rebuildMicroQueued = true;
+        Promise.resolve().then(() => {
+          if (!rebuildMicroQueued) return;
+          rebuildMicroQueued = false;
+          if (app.mono !== scheduledMono) {
+            rebuildDirtyFlag = false;
+            return;
+          }
+          if (rebuildDirtyFlag) runRebuildLoop();
+        });
+      }
+    }
+
+    async function flushRebuild() {
+      cancelRebuildRaf();
+      while (rebuildDirtyFlag || rebuildInFlight) {
+        cancelRebuildRaf();
+        if (rebuildDirtyFlag) {
+          await runRebuildLoop();
+        } else if (rebuildInFlight) {
+          await rebuildInFlight;
+        }
+      }
+    }
+
+    function stopActiveSource() {
+      if (!activeSrc) return;
+      const prev = activeSrc;
+      activeSrc = null;
+      try { prev.onended = null; } catch (_) {}
+      try { prev.stop(); } catch (_) {}
+      try { prev.disconnect(); } catch (_) {}
+    }
+
+    function startAudioBuffer(ac, buf) {
+      stopActiveSource();
       const src = ac.createBufferSource();
       src.buffer = buf;
       src.connect(ac.destination);
+      activeSrc = src;
+      src.onended = () => {
+        if (activeSrc === src) {
+          activeSrc = null;
+          try { src.disconnect(); } catch (_) {}
+        }
+      };
       src.start();
     }
 
+    function playFloatArray(samples, rate) {
+      if (!samples || !samples.length) return;
+      const ac = getAudioCtx();
+      const buf = ac.createBuffer(1, samples.length, rate);
+      buf.copyToChannel(samples, 0);
+      startAudioBuffer(ac, buf);
+    }
+
     $("btn-play-src").onclick = () => {
-      if (!app.mono) return;
-      const s0 = Math.floor((app.startMs * app.srcRate) / 1000);
+      if (!app.mono || !app.mono.length) return;
+      ++playSrcGen;
+      const s0 = Math.min(app.mono.length - 1, Math.floor((app.startMs * app.srcRate) / 1000));
       const cnt = Math.max(1, Math.min(app.mono.length - s0, Math.floor((app.durMs * app.srcRate) / 1000)));
       playFloatArray(app.mono.slice(s0, s0 + cnt), app.srcRate);
     };
 
-    $("btn-play-cam").onclick = () => {
-      if (!app.binBytes) return;
-      playFloatArray(decodeSonySds(app.binBytes), app.outRate);
+    $("btn-play-cam").onclick = async () => {
+      const gen = playSrcGen;
+      stopActiveSource();
+      await flushRebuild();
+      if (gen !== playSrcGen || !app.binBytes) return;
+      const ac = getAudioCtx();
+      const bin = app.binBytes;
+      const rate = app.outRate;
+      if (
+        !camBufCache ||
+        camBufCache.ac !== ac ||
+        camBufCache.bin !== bin ||
+        camBufCache.rate !== rate
+      ) {
+        const samples = decodeSonySds(bin);
+        if (!samples.length) return;
+        const buf = ac.createBuffer(1, samples.length, rate);
+        buf.copyToChannel(samples, 0);
+        camBufCache = { ac, bin, rate, buf };
+      }
+      startAudioBuffer(ac, camBufCache.buf);
     };
 
     $("btn-1khz").onclick = generate1kHz;
 
-    $("btn-export").onclick = () => {
+    $("btn-export").onclick = async () => {
+      await flushRebuild();
       if (!app.binBytes || app.binBytes.length > MAX_BYTES) return;
       let name = ($("out-name").value || "01_shutter.bin").trim();
       name = name.replace(/[^A-Za-z0-9_.-]+/g, "_");
@@ -650,46 +773,61 @@
       URL.revokeObjectURL(url);
     };
 
+    const openAudioFile = async (file) => {
+      if (!file) return;
+      ++playSrcGen;
+      stopActiveSource();
+      cancelRebuildRaf();
+      rebuildDirtyFlag = false;
+      const hadInFlight = Boolean(rebuildInFlight);
+      await loadFile(file);
+      if (hadInFlight || rebuildDirtyFlag || rebuildInFlight) {
+        scheduledMono = app.mono;
+        rebuildDirtyFlag = true;
+        await flushRebuild();
+      }
+    };
+
     const dz = $("dropzone");
     const fi = $("file-input");
     dz.onclick = () => fi.click();
-    fi.onchange = (e) => loadFile(e.target.files[0]);
+    fi.onchange = (e) => openAudioFile(e.target.files[0]);
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
     dz.ondragleave = () => dz.classList.remove("drag");
     dz.ondrop = (e) => {
       e.preventDefault();
       dz.classList.remove("drag");
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) openAudioFile(e.dataTransfer.files[0]);
     };
 
     $("rng-start").oninput = (e) => {
       app.startMs = Number(e.target.value);
       $("lbl-start").textContent = `${app.startMs} ms`;
-      rebuildBin();
+      scheduleRebuild();
     };
     $("rng-dur").oninput = (e) => {
       app.durMs = Number(e.target.value);
       $("lbl-dur").textContent = `${app.durMs} ms`;
-      rebuildBin();
+      scheduleRebuild();
     };
     $("rng-gain").oninput = (e) => {
       app.gainDb = Number(e.target.value);
       $("lbl-gain").textContent = `${app.gainDb.toFixed(1)} dB`;
-      rebuildBin();
+      scheduleRebuild();
     };
     $("rng-fade").oninput = (e) => {
       app.fadeMs = Number(e.target.value);
       $("lbl-fade").textContent = `${app.fadeMs} ms`;
-      rebuildBin();
+      scheduleRebuild();
     };
     $("sel-rate").onchange = (e) => {
       app.outRate = Number(e.target.value);
       $("lbl-rate").textContent = `${app.outRate} Hz`;
-      rebuildBin();
+      scheduleRebuild();
     };
     $("chk-avoid512").onchange = (e) => {
       app.avoid512 = e.target.checked;
-      rebuildBin();
+      scheduleRebuild();
     };
 
     document.querySelectorAll(".slot-btn").forEach((btn) => {
@@ -709,7 +847,7 @@
       app.startMs = Math.max(0, Math.min(Number($("rng-start").max), Math.round(ratio * totalMs)));
       $("rng-start").value = app.startMs;
       $("lbl-start").textContent = `${app.startMs} ms`;
-      rebuildBin();
+      scheduleRebuild();
     };
 
     $("wave").onmousedown = (e) => { app.dragging = true; pickWavePos(e); };
