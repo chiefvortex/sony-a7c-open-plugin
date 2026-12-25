@@ -123,6 +123,11 @@ class UsbDriverList(contextlib.AbstractContextManager):
    for dev in driver.listDevices(vendor):
     yield dev, driver.classType, driver.openDevice(dev)
 
+ def filterByClass(self, classType):
+  filtered = UsbDriverList()
+  filtered._drivers = [driver for driver in self._drivers if driver.classType == classType]
+  return filtered
+
 
 def importDriver(driverName=None):
  """Imports the usb driver. Use in a with statement"""
@@ -670,12 +675,13 @@ def senserShellCommand(driverName=None, complete=None):
    dev.authenticate()
 
    device = None
+   vendorDriver = driver.filterByClass(USB_CLASS_VENDOR_SPECIFIC) if hasattr(driver, 'filterByClass') else driver
    print('')
    print('Waiting for camera to switch...')
-   for i in range(10):
-    time.sleep(.5)
+   for i in range(50):
+    time.sleep(.1)
     try:
-     devices = list(listDevices(driver, True))
+     devices = list(listDevices(vendorDriver, True))
      if len(devices) == 1 and isinstance(devices[0], SonySenserDevice):
       device = devices[0]
       break

@@ -293,14 +293,14 @@ class SonyExtCmdCamera(object):
  def getUsageLog(self):
   """Reads the usage log"""
   self._sendCommand(self.SONY_CMD_KikiLogSender_InitKikiLog)
-  kikilog = b''
+  parts = []
   while True:
    data = self._sendCommand(self.SONY_CMD_KikiLogSender_ReadKikiLog)
    header = self.DataTransferHeader.unpack(data)
-   kikilog += data[self.DataTransferHeader.size:self.DataTransferHeader.size+header.dataSize]
+   parts.append(data[self.DataTransferHeader.size:self.DataTransferHeader.size+header.dataSize])
    if header.remaining == 0:
     break
-  return kikilog
+  return b''.join(parts)
 
  def _convertGpsTimestamp(self, ts):
   return datetime(1980, 1, 6) + timedelta(hours = ts & 0xffffff)
@@ -839,16 +839,29 @@ class SonySenserDevice(SonyUsbDevice):
   self._sequence = 1
 
  def _readAll(self, n):
-  data = b''
-  while len(data) < n:
-   data += self.driver.read(n - len(data))
-  return data
+  buf = bytearray(n)
+  pos = 0
+  while pos < n:
+   chunk = self.driver.read(n - pos)
+   if not chunk:
+    raise GenericUsbException('Unexpected empty USB read')
+   end = pos + len(chunk)
+   buf[pos:end] = chunk
+   pos = end
+  return bytes(buf)
 
  def sendSenserPacket(self, pFunc, data, oData=None):
-  while data != b'':
-   header = self.SenserPacketHeader.pack(size=len(data), pFunc=pFunc, sequence=self._sequence, version=0, miconType=0, offsetType=0, response=0)
-   self.driver.write(header + data[:self.SenserMaxSize])
-   data = data[self.SenserMaxSize:]
+  mv = memoryview(data)
+  if mv.itemsize != 1:
+   mv = mv.cast('B')
+  total = len(mv)
+  offset = 0
+  while True:
+   header = self.SenserPacketHeader.pack(size=total - offset, pFunc=pFunc, sequence=self._sequence, version=0, miconType=0, offsetType=0, response=0)
+   self.driver.write(header + bytes(mv[offset:offset + self.SenserMaxSize]))
+   offset += self.SenserMaxSize
+   if offset >= total:
+    break
 
   outData = BytesIO() if oData is None else oData
   minSize = 0 if self.driver.getId()[1] == 0x0336 else self.SenserMinSize
@@ -882,9 +895,11 @@ class SonySenserDevice(SonyUsbDevice):
    return b''
 
  def writeTerminal(self, data):
-  while data:
-   self.driver.write(data[:0x40], ep=1)
-   data = data[0x40:]
+  mv = memoryview(data)
+  if mv.itemsize != 1:
+   mv = mv.cast('B')
+  for off in range(0, len(mv), 0x40):
+   self.driver.write(bytes(mv[off:off + 0x40]), ep=1)
 
 
 class SonySenserAuthDevice(SonyUsbDevice):
