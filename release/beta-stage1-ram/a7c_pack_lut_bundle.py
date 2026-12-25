@@ -478,20 +478,36 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sony ILCE-7C ZVLOOK01 LUT bundle packer & .cube converter (MIT)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sp_ins = sub.add_parser("inspect", help="Inspect and strictly validate a ZVLOOK01 .bin bundle")
-    sp_ins.add_argument("bundle", type=Path)
+    if argv is not None and not isinstance(argv, (list, tuple)):
+        argv = list(argv)
+    raw_argv = sys.argv[1:] if argv is None else argv
+    args = None
+    if len(raw_argv) == 2 and raw_argv[0] == "inspect" and not raw_argv[1].startswith("-"):
+        args = argparse.Namespace(cmd="inspect", bundle=Path(raw_argv[1]))
+    elif len(raw_argv) >= 3 and raw_argv[0] == "pack":
+        if len(raw_argv) >= 4 and raw_argv[1] in ("-o", "--output") and not any(a.startswith("-") for a in raw_argv[2:]):
+            args = argparse.Namespace(cmd="pack", output=Path(raw_argv[2]), inputs=list(raw_argv[3:]))
+        elif raw_argv[1].startswith("--output=") and not any(a.startswith("-") for a in raw_argv[2:]):
+            args = argparse.Namespace(cmd="pack", output=Path(raw_argv[1][9:]), inputs=list(raw_argv[2:]))
+        elif len(raw_argv) >= 4 and raw_argv[-2] in ("-o", "--output") and not raw_argv[-1].startswith("-") and not any(a.startswith("-") for a in raw_argv[1:-2]):
+            args = argparse.Namespace(cmd="pack", output=Path(raw_argv[-1]), inputs=list(raw_argv[1:-2]))
+        elif raw_argv[-1].startswith("--output=") and not any(a.startswith("-") for a in raw_argv[1:-1]):
+            args = argparse.Namespace(cmd="pack", output=Path(raw_argv[-1][9:]), inputs=list(raw_argv[1:-1]))
+    if args is None:
+        sp_ins = sub.add_parser("inspect", help="Inspect and strictly validate a ZVLOOK01 .bin bundle")
+        sp_ins.add_argument("bundle", type=Path)
 
-    sp_pack = sub.add_parser("pack", help="Pack 1..18 recipes/.cube/bundle#slot into a ZVLOOK01 .bin")
-    sp_pack.add_argument("--output", "-o", type=Path, required=True)
-    sp_pack.add_argument("inputs", nargs="+")
+        sp_pack = sub.add_parser("pack", help="Pack 1..18 recipes/.cube/bundle#slot into a ZVLOOK01 .bin")
+        sp_pack.add_argument("--output", "-o", type=Path, required=True)
+        sp_pack.add_argument("inputs", nargs="+")
 
-    sp_cube = sub.add_parser("convert-cube", help="Convert a 3D .cube LUT into a .zvelook JSON recipe")
-    sp_cube.add_argument("--input", "-i", type=Path, required=True)
-    sp_cube.add_argument("--output", "-o", type=Path, required=True)
-    sp_cube.add_argument("--id", default=None)
-    sp_cube.add_argument("--name", default=None)
+        sp_cube = sub.add_parser("convert-cube", help="Convert a 3D .cube LUT into a .zvelook JSON recipe")
+        sp_cube.add_argument("--input", "-i", type=Path, required=True)
+        sp_cube.add_argument("--output", "-o", type=Path, required=True)
+        sp_cube.add_argument("--id", default=None)
+        sp_cube.add_argument("--name", default=None)
 
-    args = ap.parse_args(argv)
+        args = ap.parse_args(argv)
     if args.cmd == "inspect":
         info = inspect_bundle(args.bundle.read_bytes())
         print(f"ZVLOOK01 v{info['version']} count={info['count']} file_crc32={info['file_crc32']:#010x}")
@@ -500,12 +516,97 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "pack":
-        recipes = [load_input_spec(s) for s in args.inputs]
-        blob = pack_bundle(recipes)
+        count = len(args.inputs)
+        if not (MIN_SLOTS <= count <= MAX_SLOTS):
+            raise ValueError(f"bundle must contain {MIN_SLOTS}..{MAX_SLOTS} looks (got {count})")
+        bundle_cache: dict[str, tuple[bytes, dict]] = {}
+        seen_ids: set[str] = set()
+        pack_u32 = struct.Struct("<I").pack
+        crc32 = zlib.crc32
+        parts: list[bytes] = [struct.pack("<8sIII", BUNDLE_MAGIC, BUNDLE_VERSION, count, REC_SIZE)]
+        for idx, spec in enumerate(args.inputs, 1):
+            custom_name = None
+            base_spec = spec
+            colon_idx = spec.rfind(":")
+            if colon_idx > 1:
+                base_spec = spec[:colon_idx]
+                custom_name = spec[colon_idx + 1 :].strip()
+            if "#" in base_spec:
+                path_str, slot_str = base_spec.rsplit("#", 1)
+                slot = int(slot_str)
+                cached = bundle_cache.get(path_str)
+                if cached is None:
+                    p = Path(path_str)
+                    norm_key = str(p)
+                    cached = bundle_cache.get(norm_key)
+                    if cached is None:
+                        raw_b = p.read_bytes()
+                        cached = (raw_b, inspect_bundle(raw_b))
+                        bundle_cache[norm_key] = cached
+                    bundle_cache[path_str] = cached
+                raw_b, info = cached
+                if not (1 <= slot <= info["count"]):
+                    raise ValueError(f"slot {slot} out of 1..{info['count']} in {path_str}")
+                lk = info["looks"][slot - 1]
+                look_id = lk["id"]
+                off = HDR_SIZE + (slot - 1) * REC_SIZE
+                rec_raw = raw_b[off : off + REC_SIZE]
+                id_pad = look_id.encode("utf-8").ljust(32, b"\0")
+                hdr_tail = (
+                    b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x0a\x00\x00"
+                    if lk["grid_enabled"]
+                    else b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x0a\x00\x00"
+                )
+                canon = rec_raw[:32] == id_pad and rec_raw[100:112] == hdr_tail and rec_raw[130:132] == b"\x00\x00"
+                if custom_name:
+                    if "\0" in custom_name:
+                        raise ValueError("id and name must be strings without embedded NUL")
+                    if any(ord(c) < 32 or ord(c) == 127 for c in custom_name):
+                        raise ValueError("id and name must not contain ASCII control characters")
+                    cname_b = custom_name.encode("utf-8")
+                    if not (1 <= len(cname_b) <= 63):
+                        raise ValueError(f"name {custom_name!r} must be 1..63 UTF-8 bytes")
+                    name_pad = cname_b.ljust(64, b"\0")
+                    if canon:
+                        rec_body = rec_raw[:32] + name_pad + rec_raw[96 : REC_SIZE - 4]
+                    else:
+                        rec_body = (
+                            id_pad
+                            + name_pad
+                            + rec_raw[96:100]
+                            + hdr_tail
+                            + rec_raw[112:130]
+                            + b"\x00\x00"
+                            + rec_raw[132 : REC_SIZE - 4]
+                        )
+                    rec_bytes = rec_body + pack_u32(crc32(rec_body) & 0xFFFFFFFF)
+                elif canon and rec_raw[32:96] == lk["name"].encode("utf-8").ljust(64, b"\0"):
+                    rec_bytes = rec_raw
+                else:
+                    rec_body = (
+                        id_pad
+                        + lk["name"].encode("utf-8").ljust(64, b"\0")
+                        + rec_raw[96:100]
+                        + hdr_tail
+                        + rec_raw[112:130]
+                        + b"\x00\x00"
+                        + rec_raw[132 : REC_SIZE - 4]
+                    )
+                    rec_bytes = rec_body + pack_u32(crc32(rec_body) & 0xFFFFFFFF)
+            else:
+                rec = load_input_spec(spec)
+                look_id = rec["id"]
+                rec_bytes = encode_record(rec)
+            if look_id in seen_ids:
+                raise ValueError(f"duplicate look_id {look_id!r} at slot {idx}")
+            seen_ids.add(look_id)
+            parts.append(rec_bytes)
+        body = b"".join(parts)
+        fcrc = crc32(body) & 0xFFFFFFFF
+        blob = body + pack_u32(fcrc)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(blob)
-        fcrc = zlib.crc32(blob[:-4]) & 0xFFFFFFFF
-        print(f"Wrote {args.output} ({len(blob)} bytes, count={len(recipes)}, crc32={fcrc:#010x})")
+        print(f"Wrote {args.output} ({len(blob)} bytes, count={count}, crc32={fcrc:#010x})")
         return 0
 
     if args.cmd == "convert-cube":
