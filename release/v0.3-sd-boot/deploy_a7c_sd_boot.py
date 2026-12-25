@@ -261,10 +261,21 @@ def validate_boot_dest(path: str) -> str:
     return path
 
 
+_ORIG_SD_READONLY_PATS = FORBIDDEN_READONLY_PATTERNS
+_CLEAN_SD_READONLY_CMDS: set[str] = set()
+
+
 def validate_readonly_command(cmd: str) -> None:
+    cacheable = type(cmd) is str and FORBIDDEN_READONLY_PATTERNS is _ORIG_SD_READONLY_PATS
+    if cacheable and cmd in _CLEAN_SD_READONLY_CMDS:
+        return
     for pat in FORBIDDEN_READONLY_PATTERNS:
         if pat.search(cmd):
             raise ValueError(f"Blocked unsafe read-only command ({pat.pattern!r}): {cmd!r}")
+    if cacheable:
+        while len(_CLEAN_SD_READONLY_CMDS) >= 64:
+            _CLEAN_SD_READONLY_CMDS.pop()
+        _CLEAN_SD_READONLY_CMDS.add(cmd)
 
 
 def validate_boot_shell_command(cmd: str) -> str:
