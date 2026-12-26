@@ -67,6 +67,10 @@ class _UsbContext(BaseUsbContext):
   if not sock:
    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
    try:
+    try:
+     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except (OSError, AttributeError):
+     pass
     sock.settimeout(.5)
     sock.connect(ADDR)
     sock.settimeout(None)
