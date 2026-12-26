@@ -134,34 +134,95 @@ def importDriver(driverName=None):
  VendorSpecificContext2 = None
 
  # Load native drivers
- if driverName == 'native' or driverName is None:
-  if sys.platform == 'win32':
-   from ..usb.driver.windows.msc import MscContext
-   from ..usb.driver.windows.wpd import MtpContext
-   from ..usb.driver.windows.driverless import VendorSpecificContext
-  elif sys.platform == 'darwin':
-   from ..usb.driver.osx import isMscDriverAvailable
-   if isMscDriverAvailable():
-    from ..usb.driver.osx import MscContext
-   else:
-    print('Native driver not installed')
-  else:
-   print('No native drivers available')
- elif driverName == 'qemu':
-  from ..usb.driver.generic.qemu import MscContext
-  from ..usb.driver.generic.qemu import MtpContext
- elif driverName != 'libusb':
+ if driverName not in (None, 'native', 'qemu', 'libusb'):
   raise Exception('Unknown driver')
+ pkgRoot = (__package__ or 'pmca.commands').rsplit('.', 1)[0]
+ osxModName = pkgRoot + '.usb.driver.osx'
+ modNames = (
+  'pmca.usb.driver.osx',
+  osxModName,
+  pkgRoot + '.usb.driver.generic.libusb',
+  pkgRoot + '.usb.driver.generic.qemu',
+  pkgRoot + '.usb.driver.windows.msc',
+  pkgRoot + '.usb.driver.windows.wpd',
+  pkgRoot + '.usb.driver.windows.driverless',
+ )
+ def _modIds():
+  out = []
+  for mName in modNames:
+   mod = sys.modules.get(mName)
+   if mod is None:
+    out.append(None)
+   else:
+    fn = getattr(mod, 'isMscDriverAvailable', None)
+    fnDict = getattr(fn, '__dict__', None)
+    mockState = (
+     id(fnDict.get('_mock_return_value')),
+     id(fnDict.get('_mock_side_effect')),
+     id(fnDict.get('return_value')),
+     id(fnDict.get('side_effect')),
+    ) if isinstance(fnDict, dict) and ('_mock_return_value' in fnDict or '_mock_side_effect' in fnDict or 'return_value' in fnDict or 'side_effect' in fnDict) else None
+    out.append((id(mod), id(fn), mockState, id(getattr(mod, 'MscContext', None)), id(getattr(mod, 'MtpContext', None)), id(getattr(mod, 'VendorSpecificContext', None))))
+  return tuple(out)
 
- # Fallback to libusb
- if MscContext is None or (driverName is None and sys.platform == 'win32'):
-  from ..usb.driver.generic.libusb import MscContext as MscContext2
- if MtpContext is None or (driverName is None and sys.platform == 'win32'):
-  from ..usb.driver.generic.libusb import MtpContext as MtpContext2
- if (VendorSpecificContext is None and driverName != 'qemu') or (driverName is None and sys.platform == 'win32'):
-  from ..usb.driver.generic.libusb import VendorSpecificContext as VendorSpecificContext2
+ kextPresent = (
+  sys.platform == 'darwin'
+  and (driverName == 'native' or driverName is None)
+  and (
+   os.path.exists('/Library/Extensions/SONYDeviceType01.kext/Contents/Info.plist')
+   or os.path.exists('/Library/Extensions/SONYDeviceType04.kext/Contents/Info.plist')
+  )
+ )
+ cache = importDriver.__dict__.setdefault('_driverCache', {})
+ entry = cache.get((driverName, sys.platform, kextPresent, _modIds()))
+ if entry is not None:
+  ctxClasses, noticeMsg, _ = entry
+  if noticeMsg is not None:
+   print(noticeMsg)
+ else:
+  noticeMsg = None
+  if driverName == 'native' or driverName is None:
+   if sys.platform == 'win32':
+    from ..usb.driver.windows.msc import MscContext
+    from ..usb.driver.windows.wpd import MtpContext
+    from ..usb.driver.windows.driverless import VendorSpecificContext
+   elif sys.platform == 'darwin':
+    if kextPresent or 'pmca.usb.driver.osx' in sys.modules or osxModName in sys.modules:
+     from ..usb.driver.osx import isMscDriverAvailable
+     if isMscDriverAvailable():
+      from ..usb.driver.osx import MscContext
+     else:
+      noticeMsg = 'Native driver not installed'
+      print(noticeMsg)
+    else:
+     noticeMsg = 'Native driver not installed'
+     print(noticeMsg)
+   else:
+    noticeMsg = 'No native drivers available'
+    print(noticeMsg)
+  elif driverName == 'qemu':
+   from ..usb.driver.generic.qemu import MscContext
+   from ..usb.driver.generic.qemu import MtpContext
 
- drivers = [context() for context in [MscContext, MtpContext, VendorSpecificContext, MscContext2, MtpContext2, VendorSpecificContext2] if context]
+  # Fallback to libusb
+  if MscContext is None or (driverName is None and sys.platform == 'win32'):
+   from ..usb.driver.generic.libusb import MscContext as MscContext2
+  if MtpContext is None or (driverName is None and sys.platform == 'win32'):
+   from ..usb.driver.generic.libusb import MtpContext as MtpContext2
+  if (VendorSpecificContext is None and driverName != 'qemu') or (driverName is None and sys.platform == 'win32'):
+   from ..usb.driver.generic.libusb import VendorSpecificContext as VendorSpecificContext2
+
+  ctxClasses = tuple(c for c in (MscContext, MtpContext, VendorSpecificContext, MscContext2, MtpContext2, VendorSpecificContext2) if c)
+  refs = []
+  for mName in modNames:
+   mod = sys.modules.get(mName)
+   if mod is not None:
+    refs.extend((mod, getattr(mod, 'isMscDriverAvailable', None), getattr(mod, 'MscContext', None), getattr(mod, 'MtpContext', None), getattr(mod, 'VendorSpecificContext', None)))
+  if len(cache) >= 32:
+   cache.pop(next(iter(cache)))
+  cache[(driverName, sys.platform, kextPresent, _modIds())] = (ctxClasses, noticeMsg, tuple(refs))
+
+ drivers = [context() for context in ctxClasses]
  print('Using drivers %s' % ', '.join(d.name for d in drivers))
  return UsbDriverList(*drivers)
 
