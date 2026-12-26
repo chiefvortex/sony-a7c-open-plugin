@@ -114,7 +114,17 @@ class LengthDelimitedSenserDevice(StockSenserDevice):
 
 def choice(value=None):
     """Resolve ``auto``/``stock``/``length`` without touching the driver."""
-    selected = (value or os.environ.get("ZVE10_SENSER_FRAMING") or "auto").strip().lower()
+    if not value:
+        value = os.environ.get("ZVE10_SENSER_FRAMING")
+        if not value:
+            return "length" if os.name == "nt" else "stock"
+    if value == "length":
+        return "length"
+    if value == "stock":
+        return "stock"
+    if value == "auto":
+        return "length" if os.name == "nt" else "stock"
+    selected = value.strip().lower()
     if selected not in CHOICES:
         raise ValueError("ZVE10_SENSER_FRAMING must be one of: " + ", ".join(CHOICES))
     if selected == "auto":
@@ -129,11 +139,14 @@ def install(value=None):
     ``SonySenserDevice`` name and also uses it for ``isinstance`` checks, so
     replacing that name covers detection and construction at once.
     """
-    from pmca.commands import usb as pmca_usb
-    if choice(value) == "stock":
-        if pmca_usb.SonySenserDevice is LengthDelimitedSenserDevice:
+    mode = choice(value)
+    pmca_usb = sys.modules.get("pmca.commands.usb")
+    if mode == "stock":
+        if pmca_usb is not None and pmca_usb.SonySenserDevice is LengthDelimitedSenserDevice:
             pmca_usb.SonySenserDevice = StockSenserDevice
         return False
+    if pmca_usb is None:
+        from pmca.commands import usb as pmca_usb
     if pmca_usb.SonySenserDevice is not LengthDelimitedSenserDevice:
         pmca_usb.SonySenserDevice = LengthDelimitedSenserDevice
     return True
