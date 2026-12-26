@@ -1,15 +1,85 @@
 import os
 import posixpath
 
-from .android import *
+import importlib as _importlib
 from .backend import *
-from .backup import *
-from .properties import *
-from .tweaks import *
 from ..io import *
 from ..shell import *
-from ..shell.interactive import *
 from ..shell.parser import *
+
+_LAZY_SUBMODULES = ('.android', '.backup', '.properties', '.tweaks', '..shell.interactive')
+_LAZY_DIRECT_MODULES = {'android': '.android', 'backup': '.backup', 'properties': '.properties', 'tweaks': '.tweaks'}
+_LAZY_MAP = {
+ 'AndroidInterface': '.android', 'ApkParser': '.android', 'AXMLPrinter': '.android',
+ 'ContentInfo': '.android', 'ZipFile': '.android', 'minidom': '.android',
+ 'BaseBackupProp': '.backup', 'BackupProp': '.backup', 'CompoundBackupProp': '.backup',
+ 'BackupDataInterface': '.backup', 'BackupPlatformDataInterface': '.backup',
+ 'BackupFileDataInterface': '.backup', 'BackupPlatformFileDataInterface': '.backup',
+ 'BackupPatchDataInterface': '.backup', 'BackupInterface': '.backup',
+ 'BackupHeader': '.backup', 'SubsystemTableEntry': '.backup',
+ 'PropertyTableEntryV2': '.backup', 'PropertyTableEntryV4': '.backup',
+ 'OversizeProperty': '.backup', 'VariableSizeProperty': '.backup',
+ 'BackupPropertyPtr': '.backup', 'BackupProperty': '.backup', 'BackupFile': '.backup',
+ 'Struct': '.backup', 'namedtuple': '.backup', 'struct': '.backup', 'io': '.backup',
+ 'parse32le': '.backup', 'dump32le': '.backup', 'parse32be': '.backup', 'dump32be': '.backup',
+ 'parse16le': '.backup', 'dump16le': '.backup', 'parse16be': '.backup', 'dump16be': '.backup',
+ 'parse8': '.backup', 'dump8': '.backup',
+ 'Property': '.properties', 'StrBackupProperty': '.properties', 'HexBackupProperty': '.properties',
+ 'BackupRegionProperty': '.properties', 'FirmwareVersionProperty': '.properties',
+ 'PropertyInterface': '.properties', 'binascii': '.properties',
+ 'BaseTweak': '.tweaks', 'BackupTweak': '.tweaks', 'BooleanBackupTweak': '.tweaks',
+ 'RecLimitTweak': '.tweaks', 'RecLimit4kTweak': '.tweaks', 'LanguageTweak': '.tweaks',
+ 'TweakInterface': '.tweaks',
+ 'run_interactive_shell': '..shell.interactive', 'start_socket_server': '..shell.interactive',
+ 'console_loop': '..shell.interactive', 'stdin_loop': '..shell.interactive',
+ 'stdout_loop': '..shell.interactive', 'contextlib': '..shell.interactive',
+ 'signal': '..shell.interactive', 'socket': '..shell.interactive',
+ 'sys': '..shell.interactive', 'threading': '..shell.interactive',
+}
+
+def _populateSubmodule(relMod, mod):
+ g = globals()
+ for sym, val in mod.__dict__.items():
+  if not sym.startswith('_') and sym not in g:
+   owner = _LAZY_MAP.get(sym)
+   if owner is None or owner == relMod:
+    g[sym] = val
+
+def __getattr__(name):
+ g = globals()
+ if name == '__all__':
+  for relMod in _LAZY_SUBMODULES:
+   try:
+    mod = _importlib.import_module(relMod, __name__)
+   except ModuleNotFoundError as exc:
+    if relMod == '.android' and exc.name and not exc.name.startswith('pmca'):
+     continue
+    raise
+   _populateSubmodule(relMod, mod)
+  return [k for k in g if not k.startswith('_')]
+ if name in _LAZY_DIRECT_MODULES:
+  return _importlib.import_module(_LAZY_DIRECT_MODULES[name], __name__)
+ relMod = _LAZY_MAP.get(name)
+ if relMod is not None:
+  mod = _importlib.import_module(relMod, __name__)
+  _populateSubmodule(relMod, mod)
+  if name in g:
+   return g[name]
+ if not name.startswith('_'):
+  for cand in ('.backup', '.properties', '.tweaks', '..shell.interactive', '.android'):
+   try:
+    mod = _importlib.import_module(cand, __name__)
+   except ModuleNotFoundError as exc:
+    if cand == '.android' and exc.name and not exc.name.startswith('pmca'):
+     continue
+    raise
+   _populateSubmodule(cand, mod)
+   if name in g:
+    return g[name]
+ raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+def __dir__():
+ return sorted((set(globals()) | set(_LAZY_MAP) | set(_LAZY_DIRECT_MODULES)) - {'_importlib'})
 
 
 class CameraShell(Shell):
@@ -137,13 +207,15 @@ class CameraShell(Shell):
   self.backend.setBackupProtection(False)
 
  def tweak(self):
+  if 'TweakInterface' not in globals():
+   __getattr__('TweakInterface')
   tweakInterface = TweakInterface(self.backend)
+  tweaks = list(tweakInterface.getTweaks())
+  if not tweaks:
+   print('No tweaks available')
+   return
+  initial = {id: status for id, _, status, _ in tweaks}
   while True:
-   tweaks = list(tweakInterface.getTweaks())
-   if not tweaks:
-    print('No tweaks available')
-    break
-
    for i, (id, desc, status, value) in enumerate(tweaks):
     print('%d: [%s] %s' % (i + 1, ('X' if status else ' '), desc))
     print('       %s' % value)
@@ -162,9 +234,27 @@ class CameraShell(Shell):
     break
 
    if i == 0:
-    tweakInterface.apply()
+    if any(status != initial[id] for id, _, status, _ in tweaks):
+     tweakInterface.apply()
     break
    else:
     id, desc, status, value = tweaks[i - 1]
     tweakInterface.setEnabled(id, not status)
+    tweaks[i - 1] = (id, desc, tweakInterface.enabled(id), tweakInterface.strValue(id))
     print('')
+
+
+def _bindLazyGlobal(fn, sym):
+ def _wrapped(self, *args, **kwargs):
+  if sym not in globals():
+   __getattr__(sym)
+  return fn(self, *args, **kwargs)
+ _wrapped.__name__ = fn.__name__
+ _wrapped.__qualname__ = fn.__qualname__
+ _wrapped.__doc__ = fn.__doc__
+ return _wrapped
+
+CameraShell.info = _bindLazyGlobal(CameraShell.info, 'PropertyInterface')
+CameraShell.shell = _bindLazyGlobal(CameraShell.shell, 'run_interactive_shell')
+CameraShell.install = _bindLazyGlobal(CameraShell.install, 'AndroidInterface')
+CameraShell.patchBackup = _bindLazyGlobal(CameraShell.patchBackup, 'BackupPatchDataInterface')

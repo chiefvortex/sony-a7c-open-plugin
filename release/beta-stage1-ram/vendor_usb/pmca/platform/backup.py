@@ -122,13 +122,30 @@ class BackupPatchDataInterface(BackupPlatformFileDataInterface):
   super(BackupPatchDataInterface, self).__init__(backend)
   self.patch = {}
 
+ _MISSING = object()
+ _oid = staticmethod(id)
+
  def readProp(self, id):
-  if id in self.patch:
-   return self.patch[id]
+  val = self.patch.get(id, self._MISSING)
+  if val is not self._MISSING:
+   return val
   return super(BackupPatchDataInterface, self).readProp(id)
 
  def writeProp(self, id, data):
-  if len(data) != len(self.backup.getProperty(id).data):
+  sizes = getattr(self, '_propSizes', None)
+  if sizes is None:
+   sizes = {}
+   self._propSizes = sizes
+   self._backupRefs = {}
+  bk = self.backup
+  bkId = self._oid(bk)
+  key = (bkId, id)
+  expected = sizes.get(key)
+  if expected is None:
+   expected = len(bk.getProperty(id).data)
+   sizes[key] = expected
+   self._backupRefs[bkId] = bk
+  if len(data) != expected:
    raise Exception('Wrong data size')
   self.patch[id] = data
 
