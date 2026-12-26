@@ -19,10 +19,27 @@ def check(valid, message):
         raise ValueError(message)
 
 
+_CHECKSUM_CACHE = {}
+_CHECKSUM_CACHE_MAX = 32
+_CHECKSUM_MAX_BYTES = 65536
+_RLC1_HEADER = struct.Struct("<4sHH")
+_RLC1_ENTRY = struct.Struct("<II24s")
+_RLC1_UINT32 = struct.Struct("<I")
+
+
 def checksum(block):
+    cacheable = type(block) is bytes and len(block) <= _CHECKSUM_MAX_BYTES
+    if cacheable:
+        cached = _CHECKSUM_CACHE.get(block)
+        if cached is not None:
+            return cached
     h = 2166136261
     for byte in block:
         h = ((h ^ byte) * 16777619) & 0xFFFFFFFF
+    if cacheable:
+        while len(_CHECKSUM_CACHE) >= _CHECKSUM_CACHE_MAX:
+            _CHECKSUM_CACHE.pop(next(iter(_CHECKSUM_CACHE)))
+        _CHECKSUM_CACHE[block] = h
     return h
 
 
@@ -89,12 +106,18 @@ def pack(elf):
         off,
         0,
     )
-    table = struct.pack("<4sHH", b"RLC1", 3, 3)
+    table_buf = bytearray(116)
+    _RLC1_HEADER.pack_into(table_buf, 0, b"RLC1", 3, 3)
+    offset = 8
     for _, base in refs:
-        table += struct.pack("<II24s", base, base + 4096, BASES[base])
+        _RLC1_ENTRY.pack_into(table_buf, offset, base, base + 4096, BASES[base])
+        offset += 32
     for i, (pos, _) in enumerate(refs):
-        table += struct.pack("<I", i << 24 | pos)
-    return header + code + table + struct.pack("<I", checksum(table))
+        _RLC1_UINT32.pack_into(table_buf, offset, i << 24 | pos)
+        offset += 4
+    check(offset == 116, "unexpected relocation table size")
+    table = bytes(table_buf)
+    return b"".join((header, code, table, _RLC1_UINT32.pack(checksum(table))))
 
 
 if __name__ == "__main__":
