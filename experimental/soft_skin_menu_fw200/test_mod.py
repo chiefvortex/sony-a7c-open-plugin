@@ -16,10 +16,31 @@ CHILD_OFF = 0xB9523C
 INST_OFF = 0x2F180C
 
 
-def fnv1a(data):
+_FNV1A_CACHE = {}
+_FNV1A_CACHE_MAX = 32
+_FNV1A_MAX_BYTES = 65536
+def fnv1a(data) -> int:
+    t = type(data)
+    if t is bytes and len(data) <= _FNV1A_MAX_BYTES:
+        key = data
+    elif (
+        (t is bytearray or (t is memoryview and data.ndim == 1 and data.format == "B"))
+        and len(data) <= _FNV1A_MAX_BYTES
+    ):
+        key = bytes(data)
+    else:
+        key = None
+    if key is not None:
+        cached = _FNV1A_CACHE.get(key)
+        if cached is not None:
+            return cached
     value = 0x811C9DC5
-    for byte in data:
+    for byte in key if key is not None else data:
         value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    if key is not None:
+        while len(_FNV1A_CACHE) >= _FNV1A_CACHE_MAX:
+            _FNV1A_CACHE.pop(next(iter(_FNV1A_CACHE)))
+        _FNV1A_CACHE[key] = value
     return value
 
 
