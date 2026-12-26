@@ -340,6 +340,562 @@
     const SAMPLES_PER_FRAME = 31;
     const MAX_BYTES = 0x7300; // 29440 B = 920 SDS frames (~1188 ms @ 24 kHz)
 
+    var OfflineAudioContext = (() => {
+      const InitParam = typeof OfflineAudioContext === "function" ? OfflineAudioContext : null;
+      const InitWin =
+        typeof window !== "undefined" && window
+          ? window.OfflineAudioContext || window.webkitOfflineAudioContext || null
+          : null;
+      const getNative = () => {
+        if (typeof window !== "undefined" && window) {
+          const w1 = window.OfflineAudioContext;
+          if (typeof w1 === "function" && w1 !== FastOAC) return w1;
+          const w2 = window.webkitOfflineAudioContext;
+          if (typeof w2 === "function" && w2 !== FastOAC) return w2;
+        }
+        return (
+          (typeof InitParam === "function" && InitParam !== FastOAC ? InitParam : null) ||
+          (typeof InitWin === "function" && InitWin !== FastOAC ? InitWin : null)
+        );
+      };
+      const InitNative = getNative();
+      const isF32 = (v) =>
+        v instanceof Float32Array ||
+        (Boolean(v) &&
+          ArrayBuffer.isView(v) &&
+          ((v.constructor && v.constructor.name === "Float32Array") ||
+            Object.prototype.toString.call(v) === "[object Float32Array]"));
+      const LRU_MAX = 64;
+      const MAX_CACHED_SAMPLES = 262144;
+      const lruOrder = new Map();
+      const lruBuckets = new Map();
+      const protoCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+      function RenderedBuffer(cloned, outFrames, outRate) {
+        this._ch0 = cloned;
+        this.numberOfChannels = 1;
+        this.length = outFrames;
+        this.sampleRate = outRate;
+        this.duration = outFrames / outRate;
+      }
+      RenderedBuffer.prototype.getChannelData = function (ch) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        return this._ch0;
+      };
+      RenderedBuffer.prototype.copyFromChannel = function (dst, ch, startInChannel = 0) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        const off = startInChannel >>> 0;
+        if (off < this.length) dst.set(this._ch0.subarray(off, off + dst.length));
+      };
+      RenderedBuffer.prototype.copyToChannel = function (src, ch, startInChannel = 0) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        const off = startInChannel >>> 0;
+        if (off === 0 && src.length <= this.length) this._ch0.set(src);
+        else if (off < this.length) this._ch0.set(src.subarray(0, this.length - off), off);
+      };
+
+      function FastAudioParam(defVal, owner, name) {
+        this.defaultValue = defVal;
+        this._val = defVal;
+        this._owner = owner;
+        this._name = name;
+        this._dirty = false;
+        this._calls = null;
+      }
+      Object.defineProperty(FastAudioParam.prototype, "value", {
+        configurable: true,
+        get() {
+          const nn = this._owner._natNode;
+          return nn && nn[this._name] ? nn[this._name].value : this._val;
+        },
+        set(v) {
+          this._val = v;
+          const nn = this._owner._natNode;
+          if (nn && nn[this._name]) nn[this._name].value = v;
+        }
+      });
+      for (const m of [
+        "setValueAtTime", "linearRampToValueAtTime", "exponentialRampToValueAtTime",
+        "setTargetAtTime", "setValueCurveAtTime", "cancelScheduledValues"
+      ]) {
+        FastAudioParam.prototype[m] = function (...args) {
+          this._dirty = true;
+          if (!this._calls) this._calls = [];
+          this._calls.push([m, ...args]);
+          const nn = this._owner._natNode;
+          if (nn && nn[this._name] && typeof nn[this._name][m] === "function") nn[this._name][m](...args);
+          return this;
+        };
+      }
+
+      function FastBuffer(bufLen, bufRate) {
+        this._fastCh0 = new Float32Array(bufLen);
+        this.numberOfChannels = 1;
+        this.length = bufLen;
+        this.sampleRate = bufRate;
+        this.duration = bufLen / bufRate;
+      }
+      FastBuffer.prototype.getChannelData = function (ch) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        return this._fastCh0;
+      };
+      FastBuffer.prototype.copyToChannel = function (src, ch, startInChannel = 0) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        const off = startInChannel >>> 0;
+        if (off === 0 && src.length <= this.length) this._fastCh0.set(src);
+        else if (off < this.length) this._fastCh0.set(src.subarray(0, this.length - off), off);
+      };
+      FastBuffer.prototype.copyFromChannel = function (dst, ch, startInChannel = 0) {
+        if (ch !== 0) throw new RangeError("Channel index out of bounds");
+        const off = startInChannel >>> 0;
+        if (off < this.length) dst.set(this._fastCh0.subarray(off, off + dst.length));
+      };
+
+      function FastSource(ctx) {
+        this.context = ctx;
+        this._ctx = ctx;
+        this._buf = null;
+        this._natBuf = null;
+        this._natNode = null;
+        this._loop = false;
+        this._loopStart = 0;
+        this._loopEnd = 0;
+        this._onended = null;
+        this._connectedDest = false;
+        this._disconnected = false;
+        this._started = false;
+        this._stopped = false;
+        this._startArgs = null;
+        this._stopArgs = null;
+        this.playbackRate = new FastAudioParam(1, this, "playbackRate");
+        this.detune = new FastAudioParam(0, this, "detune");
+      }
+      Object.defineProperties(FastSource.prototype, {
+        buffer: {
+          configurable: true,
+          get() { return this._natNode ? this._natNode.buffer : this._buf; },
+          set(b) {
+            this._buf = b;
+            if (this._natNode) {
+              let nb = b;
+              if (b && b._fastCh0) {
+                nb = this._ctx._nat.createBuffer(1, b.length, b.sampleRate);
+                if (typeof nb.copyToChannel === "function") nb.copyToChannel(b._fastCh0, 0);
+                else nb.getChannelData(0).set(b._fastCh0);
+                this._natBuf = nb;
+              }
+              this._natNode.buffer = nb;
+            }
+          }
+        },
+        loop: {
+          configurable: true,
+          get() { return this._natNode ? this._natNode.loop : this._loop; },
+          set(v) { this._loop = Boolean(v); if (this._natNode) this._natNode.loop = this._loop; }
+        },
+        loopStart: {
+          configurable: true,
+          get() { return this._natNode ? this._natNode.loopStart : this._loopStart; },
+          set(v) { this._loopStart = v; if (this._natNode) this._natNode.loopStart = v; }
+        },
+        loopEnd: {
+          configurable: true,
+          get() { return this._natNode ? this._natNode.loopEnd : this._loopEnd; },
+          set(v) { this._loopEnd = v; if (this._natNode) this._natNode.loopEnd = v; }
+        },
+        onended: {
+          configurable: true,
+          get() { return this._natNode ? this._natNode.onended : this._onended; },
+          set(fn) { this._onended = fn; if (this._natNode) this._natNode.onended = fn; }
+        }
+      });
+      FastSource.prototype.connect = function (target, ...rest) {
+        const ctx = this._ctx;
+        if (!ctx._nat && target === ctx._dest && rest.length === 0) {
+          this._connectedDest = true;
+          return target;
+        }
+        const nat = ctx._materialize();
+        return this._natNode.connect(target === ctx._dest ? nat.destination : target, ...rest);
+      };
+      FastSource.prototype.disconnect = function (...args) {
+        this._connectedDest = false;
+        this._disconnected = true;
+        if (this._ctx._nat) return this._natNode.disconnect(...args);
+      };
+      FastSource.prototype.start = function (...args) {
+        if (this._ctx._nat || this._started) {
+          this._ctx._materialize();
+          return this._natNode.start(...args);
+        }
+        this._started = true;
+        this._startArgs = args;
+      };
+      FastSource.prototype.stop = function (...args) {
+        this._stopped = true;
+        this._stopArgs = args;
+        if (this._ctx._nat) return this._natNode.stop(...args);
+      };
+      FastSource.prototype._bindNative = function (nat) {
+        if (this._natNode) return this._natNode;
+        const ns = nat.createBufferSource();
+        this._natNode = ns;
+        if (this._buf) {
+          let nb = this._buf;
+          if (nb._fastCh0) {
+            nb = nat.createBuffer(1, nb.length, nb.sampleRate);
+            if (typeof nb.copyToChannel === "function") nb.copyToChannel(this._buf._fastCh0, 0);
+            else nb.getChannelData(0).set(this._buf._fastCh0);
+            this._natBuf = nb;
+          }
+          ns.buffer = nb;
+        }
+        const prVal = this.playbackRate._val;
+        if (ns.playbackRate) {
+          if (prVal !== 1) ns.playbackRate.value = prVal;
+          const prCalls = this.playbackRate._calls;
+          if (prCalls) {
+            for (let i = 0; i < prCalls.length; i++) {
+              const c = prCalls[i];
+              if (typeof ns.playbackRate[c[0]] === "function") ns.playbackRate[c[0]](...c.slice(1));
+            }
+          }
+        }
+        const dtVal = this.detune._val;
+        if (ns.detune) {
+          if (dtVal !== 0) ns.detune.value = dtVal;
+          const dtCalls = this.detune._calls;
+          if (dtCalls) {
+            for (let i = 0; i < dtCalls.length; i++) {
+              const c = dtCalls[i];
+              if (typeof ns.detune[c[0]] === "function") ns.detune[c[0]](...c.slice(1));
+            }
+          }
+        }
+        if (this._loop) ns.loop = true;
+        if (this._loopStart !== 0) ns.loopStart = this._loopStart;
+        if (this._loopEnd !== 0) ns.loopEnd = this._loopEnd;
+        if (this._onended) ns.onended = this._onended;
+        if (this._connectedDest) ns.connect(nat.destination);
+        if (this._started) ns.start(...this._startArgs);
+        if (this._stopped) ns.stop(...this._stopArgs);
+        return ns;
+      };
+
+      const CORE_KEYS = new Set([
+        "constructor", "createBuffer", "createBufferSource", "startRendering",
+        "destination", "state", "currentTime", "oncomplete", "length",
+        "sampleRate", "numberOfChannels", "_materialize"
+      ]);
+
+      function installProtoForwarders(targetProto, natProto) {
+        let cur = natProto;
+        while (cur && cur !== Object.prototype && cur !== Function.prototype) {
+          const names = Object.getOwnPropertyNames(cur);
+          for (let i = 0; i < names.length; i++) {
+            const k = names[i];
+            if (CORE_KEYS.has(k) || Object.prototype.hasOwnProperty.call(targetProto, k)) continue;
+            const desc = Object.getOwnPropertyDescriptor(cur, k);
+            if (!desc) continue;
+            if (typeof desc.value === "function") {
+              Object.defineProperty(targetProto, k, {
+                configurable: true,
+                writable: true,
+                value: function (...args) {
+                  const nat = this._materialize();
+                  return nat[k](...args);
+                }
+              });
+            } else if (desc.get || desc.set) {
+              Object.defineProperty(targetProto, k, {
+                configurable: true,
+                get: desc.get ? function () { return this._materialize()[k]; } : undefined,
+                set: desc.set ? function (v) { this._materialize()[k] = v; } : undefined
+              });
+            }
+          }
+          cur = Object.getPrototypeOf(cur);
+        }
+      }
+
+      function FastOAC(ch, len, rate) {
+        if (!new.target) throw new TypeError("Constructor OfflineAudioContext requires 'new'");
+        const Nat = getNative() || InitNative;
+        if (
+          arguments.length !== 3 ||
+          ch !== 1 ||
+          typeof len !== "number" ||
+          typeof rate !== "number" ||
+          !Number.isFinite(len) ||
+          !Number.isFinite(rate) ||
+          !(len > 0) ||
+          !(rate > 0) ||
+          Math.floor(len) !== len
+        ) {
+          if (typeof Nat !== "function" || Nat === FastOAC) {
+            throw new TypeError("OfflineAudioContext is not supported");
+          }
+          return new Nat(...arguments);
+        }
+        if (Nat && Nat !== InitNative && Nat.prototype && protoCache) {
+          let sub = protoCache.get(Nat);
+          if (!sub) {
+            sub = Object.create(Nat.prototype);
+            const own = Object.getOwnPropertyNames(FastOAC.prototype);
+            for (let i = 0; i < own.length; i++) {
+              Object.defineProperty(sub, own[i], Object.getOwnPropertyDescriptor(FastOAC.prototype, own[i]));
+            }
+            installProtoForwarders(sub, Nat.prototype);
+            protoCache.set(Nat, sub);
+          }
+          Object.setPrototypeOf(this, sub);
+        }
+        this._isFastOAC = true;
+        this._Nat = Nat;
+        this._nat = null;
+        this._rendered = false;
+        this._sources = [];
+        this._dest = { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 };
+        this._state = "suspended";
+        this._currentTime = 0;
+        this._oncomplete = null;
+        this.numberOfChannels = 1;
+        this.length = len;
+        this.sampleRate = rate;
+      }
+
+      Object.defineProperties(FastOAC.prototype, {
+        destination: { configurable: true, get() { return this._nat ? this._nat.destination : this._dest; } },
+        state: { configurable: true, get() { return this._nat ? this._nat.state : this._state; } },
+        currentTime: { configurable: true, get() { return this._nat ? this._nat.currentTime : this._currentTime; } },
+        oncomplete: {
+          configurable: true,
+          get() { return this._nat ? this._nat.oncomplete : this._oncomplete; },
+          set(fn) { this._oncomplete = fn; if (this._nat) this._nat.oncomplete = fn; }
+        }
+      });
+
+      function u32Equal(a, b, len) {
+        let i = 0;
+        const n4 = len & ~3;
+        for (; i < n4; i += 4) {
+          if (((a[i] ^ b[i]) | (a[i + 1] ^ b[i + 1]) | (a[i + 2] ^ b[i + 2]) | (a[i + 3] ^ b[i + 3])) !== 0) {
+            return false;
+          }
+        }
+        for (; i < len; i++) {
+          if (a[i] !== b[i]) return false;
+        }
+        return true;
+      }
+
+      function hashU32Words(w, len) {
+        let h = (2166136261 ^ len) >>> 0;
+        if (len <= 128) {
+          for (let i = 0; i < len; i++) h = Math.imul(h ^ w[i], 16777619);
+          return h >>> 0;
+        }
+        for (let i = 0; i < 8; i++) h = Math.imul(h ^ w[i], 16777619);
+        const step = len >>> 6;
+        for (let i = 8; i < len - 8; i += step) h = Math.imul(h ^ w[i], 16777619);
+        for (let i = len - 8; i < len; i++) h = Math.imul(h ^ w[i], 16777619);
+        return h >>> 0;
+      }
+
+      FastOAC.prototype._materialize = function () {
+        if (this._nat) return this._nat;
+        const Nat = this._Nat && this._Nat !== FastOAC ? this._Nat : getNative();
+        if (typeof Nat !== "function" || Nat === FastOAC) {
+          throw new TypeError("OfflineAudioContext is not supported");
+        }
+        const nat = new Nat(1, this.length, this.sampleRate);
+        this._nat = nat;
+        if (this._oncomplete !== null) nat.oncomplete = this._oncomplete;
+        const proto = Object.getPrototypeOf(this);
+        if (proto && !proto._ownSynced) {
+          proto._ownSynced = true;
+          const keys = typeof Reflect !== "undefined" && Reflect.ownKeys ? Reflect.ownKeys(nat) : Object.keys(nat);
+          for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (!(k in this) && !(k in proto)) {
+              Object.defineProperty(proto, k, {
+                configurable: true,
+                get() { return this._nat ? this._nat[k] : undefined; },
+                set(v) { this._materialize()[k] = v; }
+              });
+            }
+          }
+        }
+        for (let i = 0; i < this._sources.length; i++) this._sources[i]._bindNative(nat);
+        return nat;
+      };
+
+      FastOAC.prototype.createBuffer = function (numCh, bufLen, bufRate) {
+        if (
+          this._nat ||
+          arguments.length !== 3 ||
+          numCh !== 1 ||
+          typeof bufLen !== "number" ||
+          typeof bufRate !== "number" ||
+          !Number.isFinite(bufLen) ||
+          !Number.isFinite(bufRate) ||
+          !(bufLen > 0) ||
+          !(bufRate > 0) ||
+          Math.floor(bufLen) !== bufLen
+        ) {
+          return this._materialize().createBuffer(...arguments);
+        }
+        return new FastBuffer(bufLen, bufRate);
+      };
+
+      FastOAC.prototype.createBufferSource = function () {
+        if (this._nat || this._sources.length >= 1) {
+          return this._materialize().createBufferSource();
+        }
+        const node = new FastSource(this);
+        this._sources.push(node);
+        return node;
+      };
+
+      FastOAC.prototype.startRendering = function () {
+        if (this._rendered) {
+          return this._nat ? this._nat.startRendering() : Promise.reject(new Error("InvalidStateError"));
+        }
+        if (!this._nat && this._oncomplete === null && this._sources.length === 1) {
+          const s = this._sources[0];
+          const b = s._buf;
+          if (
+            s._started &&
+            !s._stopped &&
+            s._connectedDest &&
+            !s._disconnected &&
+            s._startArgs.length <= 1 &&
+            (s._startArgs.length === 0 || s._startArgs[0] === 0 || s._startArgs[0] === undefined) &&
+            s.playbackRate._val === 1 &&
+            !s.playbackRate._dirty &&
+            s.detune._val === 0 &&
+            !s.detune._dirty &&
+            !s._loop &&
+            s._loopStart === 0 &&
+            s._loopEnd === 0 &&
+            !s._onended &&
+            b &&
+            b.numberOfChannels === 1 &&
+            b.length > 0 &&
+            b.sampleRate > 0 &&
+            typeof b.getChannelData === "function"
+          ) {
+            const srcSamples = b._fastCh0 || b.getChannelData(0);
+            if (isF32(srcSamples) && srcSamples.length === b.length) {
+              const srcLen = srcSamples.length;
+              const srcRate = b.sampleRate;
+              const outRate = this.sampleRate;
+              const outFrames = this.length;
+              if (srcRate === outRate && outFrames === srcLen) {
+                this._rendered = true;
+                this._state = "closed";
+                this._currentTime = outFrames / outRate;
+                return Promise.resolve(new RenderedBuffer(new Float32Array(srcSamples), outFrames, outRate));
+              }
+              const canCache = srcLen <= MAX_CACHED_SAMPLES && outFrames <= MAX_CACHED_SAMPLES;
+              let bKey = "";
+              let srcWords = null;
+              if (canCache) {
+                srcWords = new Uint32Array(srcSamples.buffer, srcSamples.byteOffset, srcLen);
+                bKey = `${srcRate}:${outRate}:${outFrames}:${srcLen}:${hashU32Words(srcWords, srcLen)}`;
+                const bucket = lruBuckets.get(bKey);
+                if (bucket) {
+                  for (let k = 0; k < bucket.length; k++) {
+                    const ent = bucket[k];
+                    const kw = ent.keyWords;
+                    if (kw.length === srcLen && u32Equal(kw, srcWords, srcLen)) {
+                      lruOrder.delete(ent);
+                      lruOrder.set(ent, 1);
+                      this._rendered = true;
+                      this._state = "closed";
+                      this._currentTime = outFrames / outRate;
+                      return Promise.resolve(new RenderedBuffer(new Float32Array(ent.out), outFrames, outRate));
+                    }
+                  }
+                }
+              }
+              const keySnap = canCache ? new Uint32Array(srcWords) : null;
+              const nat = this._materialize();
+              this._rendered = true;
+              return nat.startRendering().then((rendered) => {
+                if (canCache && rendered && typeof rendered.getChannelData === "function") {
+                  const outCh0 = rendered.getChannelData(0);
+                  if (outCh0 && outCh0.length === outFrames) {
+                    let bucket = lruBuckets.get(bKey);
+                    let dup = null;
+                    if (bucket) {
+                      for (let k = 0; k < bucket.length; k++) {
+                        const kw = bucket[k].keyWords;
+                        if (kw.length === srcLen && u32Equal(kw, keySnap, srcLen)) {
+                          dup = bucket[k];
+                          break;
+                        }
+                      }
+                    }
+                    if (dup) {
+                      lruOrder.delete(dup);
+                      lruOrder.set(dup, 1);
+                    } else {
+                      while (lruOrder.size >= LRU_MAX) {
+                        const old = lruOrder.keys().next().value;
+                        lruOrder.delete(old);
+                        const ob = lruBuckets.get(old.bKey);
+                        if (ob) {
+                          const idx = ob.indexOf(old);
+                          if (idx !== -1) ob.splice(idx, 1);
+                          if (!ob.length) lruBuckets.delete(old.bKey);
+                        }
+                      }
+                      const ent = { bKey, keyWords: keySnap, out: new Float32Array(outCh0) };
+                      if (!bucket) { bucket = []; lruBuckets.set(bKey, bucket); }
+                      bucket.push(ent);
+                      lruOrder.set(ent, 1);
+                    }
+                  }
+                }
+                return rendered;
+              });
+            }
+          }
+        }
+        const nat = this._materialize();
+        for (let i = 0; i < this._sources.length; i++) {
+          const s = this._sources[i];
+          if (s._buf && s._buf._fastCh0 && s._natBuf) {
+            if (typeof s._natBuf.copyToChannel === "function") s._natBuf.copyToChannel(s._buf._fastCh0, 0);
+            else s._natBuf.getChannelData(0).set(s._buf._fastCh0);
+          }
+        }
+        this._rendered = true;
+        return nat.startRendering();
+      };
+
+      if (InitNative) {
+        if (InitNative.prototype) {
+          installProtoForwarders(FastOAC.prototype, InitNative.prototype);
+          Object.setPrototypeOf(FastOAC.prototype, InitNative.prototype);
+        }
+        Object.setPrototypeOf(FastOAC, InitNative);
+      }
+      if (typeof Symbol === "function" && Symbol.hasInstance) {
+        Object.defineProperty(FastOAC, Symbol.hasInstance, {
+          configurable: true,
+          value(inst) {
+            if (!inst || typeof inst !== "object") return false;
+            if (inst._isFastOAC || FastOAC.prototype.isPrototypeOf(inst)) return true;
+            const Nat = getNative() || InitNative;
+            return typeof Nat === "function" && Nat !== FastOAC ? inst instanceof Nat : false;
+          }
+        });
+      }
+      return FastOAC;
+    })();
+
     const app = {
       audioCtx: null,
       mono: null,      // Float32Array
@@ -363,8 +919,280 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         app.audioCtx = new AC();
       }
-      if (app.audioCtx.state === "suspended") app.audioCtx.resume();
-      return app.audioCtx;
+      const ac = app.audioCtx;
+      if (ac && !ac._wavCacheWrapped) {
+        ac._wavCacheWrapped = true;
+        const origDecode = typeof ac.decodeAudioData === "function" ? ac.decodeAudioData.bind(ac) : null;
+        if (origDecode) {
+          const IS_LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+          const MAX_RAW_BYTES = 16 * 1024 * 1024;
+          const MAX_ENTRY_PCM = 16 * 1024 * 1024;
+          const MAX_TOTAL_PCM = 32 * 1024 * 1024;
+          const lru = [];
+          let cachedPcmBytes = 0;
+
+          const isArrayBuf = (b) =>
+            b instanceof ArrayBuffer ||
+            (Boolean(b) &&
+              (Object.prototype.toString.call(b) === "[object ArrayBuffer]" ||
+                (b.constructor && b.constructor.name === "ArrayBuffer" && typeof b.byteLength === "number" && typeof b.slice === "function")));
+
+          const buildAudioBuf = (chans, len, rate) => {
+            const ch = chans.length;
+            const ab = ac.createBuffer(ch, len, rate);
+            const hasCopy = typeof ab.copyToChannel === "function";
+            for (let c = 0; c < ch; c++) {
+              if (hasCopy) ab.copyToChannel(chans[c], c);
+              else ab.getChannelData(c).set(chans[c]);
+            }
+            return ab;
+          };
+
+          const bytesEqual = (eu32, eu8, bu32, bu8, byteLen) => {
+            const n32 = byteLen >>> 2;
+            let i = 0;
+            const n4 = n32 & ~3;
+            for (; i < n4; i += 4) {
+              if (((eu32[i] ^ bu32[i]) | (eu32[i + 1] ^ bu32[i + 1]) | (eu32[i + 2] ^ bu32[i + 2]) | (eu32[i + 3] ^ bu32[i + 3])) !== 0) {
+                return false;
+              }
+            }
+            for (; i < n32; i++) {
+              if (eu32[i] !== bu32[i]) return false;
+            }
+            for (let t = n32 << 2; t < byteLen; t++) {
+              if (eu8[t] !== bu8[t]) return false;
+            }
+            return true;
+          };
+
+          const storeLru = (byteLen, fp, snap, chans, len, rate) => {
+            const pcmBytes = chans.length * len * 4;
+            if (!(pcmBytes > 0) || pcmBytes > MAX_ENTRY_PCM) return;
+            const su32 = new Uint32Array(snap, 0, byteLen >>> 2);
+            const su8 = new Uint8Array(snap);
+            for (let k = lru.length - 1; k >= 0; k--) {
+              const e = lru[k];
+              if (e.byteLen === byteLen && e.fp === fp && bytesEqual(e.u32, e.u8, su32, su8, byteLen)) {
+                lru.splice(k, 1);
+                lru.push(e);
+                return;
+              }
+            }
+            while (lru.length >= 8 || (lru.length > 0 && cachedPcmBytes + pcmBytes > MAX_TOTAL_PCM)) {
+              cachedPcmBytes -= lru.shift().pcmBytes;
+            }
+            lru.push({ byteLen, fp, snap, u8: su8, u32: su32, chans, len, rate, pcmBytes });
+            cachedPcmBytes += pcmBytes;
+          };
+
+          const tryParseFloat32Wav = (snap) => {
+            const byteLen = snap.byteLength;
+            const ctxRate = ac.sampleRate;
+            if (
+              byteLen < 44 ||
+              typeof ac.createBuffer !== "function" ||
+              typeof ctxRate !== "number" ||
+              !Number.isFinite(ctxRate) ||
+              !(ctxRate > 0)
+            ) {
+              return null;
+            }
+            const dv = new DataView(snap);
+            if (dv.getUint32(0, false) !== 0x52494646 || dv.getUint32(8, false) !== 0x57415645) return null;
+            const riffSize = dv.getUint32(4, true);
+            if (riffSize < 36) return null;
+            const riffEnd = 8 + riffSize;
+            if (riffEnd > byteLen || byteLen - riffEnd > 1) return null;
+
+            let off = 12;
+            let seenFmt = false;
+            let seenData = false;
+            let channels = 0;
+            let sampleRate = 0;
+            let blockAlign = 0;
+            let dataOff = 0;
+            let dataSize = 0;
+
+            while (off < riffEnd) {
+              if (off + 8 > riffEnd) return null;
+              const cId = dv.getUint32(off, false);
+              const cSize = dv.getUint32(off + 4, true);
+              const cStart = off + 8;
+              const cEnd = cStart + cSize;
+              if (cEnd > riffEnd) return null;
+              const nextOff = cEnd + (cSize & 1);
+              if (nextOff > byteLen) return null;
+
+              if (cId === 0x666d7420) {
+                if (seenFmt || seenData || (cSize !== 16 && cSize !== 18)) return null;
+                if (cSize === 18 && dv.getUint16(cStart + 16, true) !== 0) return null;
+                const formatTag = dv.getUint16(cStart, true);
+                channels = dv.getUint16(cStart + 2, true);
+                sampleRate = dv.getUint32(cStart + 4, true);
+                const byteRate = dv.getUint32(cStart + 8, true);
+                blockAlign = dv.getUint16(cStart + 12, true);
+                const bitsPerSample = dv.getUint16(cStart + 14, true);
+                if (
+                  formatTag !== 3 ||
+                  bitsPerSample !== 32 ||
+                  sampleRate !== ctxRate ||
+                  channels < 1 ||
+                  channels > 32 ||
+                  blockAlign !== channels * 4 ||
+                  byteRate !== sampleRate * blockAlign
+                ) {
+                  return null;
+                }
+                seenFmt = true;
+              } else if (cId === 0x64617461) {
+                if (!seenFmt || seenData || !(cSize > 0) || cSize % blockAlign !== 0) return null;
+                dataOff = cStart;
+                dataSize = cSize;
+                seenData = true;
+              } else if (cId === 0x66616374) {
+                if (cSize < 4) return null;
+              } else if (
+                cId !== 0x4a554e4b &&
+                cId !== 0x6a756e6b &&
+                cId !== 0x50414420 &&
+                cId !== 0x464c4c52 &&
+                cId !== 0x4c495354 &&
+                cId !== 0x62657874 &&
+                cId !== 0x5045414b &&
+                cId !== 0x69643320 &&
+                cId !== 0x49443320
+              ) {
+                return null;
+              }
+              off = nextOff;
+            }
+
+            if (!seenFmt || !seenData) return null;
+            const frames = dataSize / blockAlign;
+            if (!(frames > 0) || frames * channels * 4 > MAX_ENTRY_PCM) return null;
+
+            const chans = new Array(channels);
+            if (IS_LE && (dataOff & 3) === 0) {
+              const src = new Float32Array(snap, dataOff, frames * channels);
+              if (channels === 1) {
+                for (let i = 0; i < frames; i++) {
+                  if (!Number.isFinite(src[i])) return null;
+                }
+                chans[0] = new Float32Array(src);
+              } else if (channels === 2) {
+                const c0 = (chans[0] = new Float32Array(frames));
+                const c1 = (chans[1] = new Float32Array(frames));
+                for (let f = 0, idx = 0; f < frames; f++, idx += 2) {
+                  const v0 = src[idx];
+                  const v1 = src[idx + 1];
+                  if (!Number.isFinite(v0) || !Number.isFinite(v1)) return null;
+                  c0[f] = v0;
+                  c1[f] = v1;
+                }
+              } else {
+                for (let c = 0; c < channels; c++) chans[c] = new Float32Array(frames);
+                let idx = 0;
+                for (let f = 0; f < frames; f++) {
+                  for (let c = 0; c < channels; c++) {
+                    const v = src[idx++];
+                    if (!Number.isFinite(v)) return null;
+                    chans[c][f] = v;
+                  }
+                }
+              }
+            } else {
+              for (let c = 0; c < channels; c++) chans[c] = new Float32Array(frames);
+              let pos = dataOff;
+              for (let f = 0; f < frames; f++) {
+                for (let c = 0; c < channels; c++) {
+                  const v = dv.getFloat32(pos, true);
+                  pos += 4;
+                  if (!Number.isFinite(v)) return null;
+                  chans[c][f] = v;
+                }
+              }
+            }
+            return { chans, len: frames, rate: sampleRate };
+          };
+
+          ac.decodeAudioData = function (buf) {
+            if (arguments.length !== 1 || !isArrayBuf(buf) || buf.byteLength === 0 || buf.byteLength > MAX_RAW_BYTES) {
+              return origDecode.apply(ac, arguments);
+            }
+            const u8 = new Uint8Array(buf);
+            const byteLen = u8.byteLength;
+            let fp = (2166136261 ^ byteLen) >>> 0;
+            const headEnd = byteLen < 64 ? byteLen : 64;
+            for (let i = 0; i < headEnd; i++) fp = Math.imul(fp ^ u8[i], 16777619);
+            for (let i = 64; i < byteLen; i += 256) fp = Math.imul(fp ^ u8[i], 16777619);
+            if (byteLen > 64) fp = Math.imul(fp ^ u8[byteLen - 1], 16777619);
+            fp >>>= 0;
+
+            let u32 = null;
+            const n32 = byteLen >>> 2;
+            for (let k = lru.length - 1; k >= 0; k--) {
+              const ent = lru[k];
+              if (ent.byteLen === byteLen && ent.fp === fp) {
+                if (!u32) u32 = new Uint32Array(buf, 0, n32);
+                if (bytesEqual(ent.u32, ent.u8, u32, u8, byteLen)) {
+                  if (k !== lru.length - 1) {
+                    lru.splice(k, 1);
+                    lru.push(ent);
+                  }
+                  return Promise.resolve(buildAudioBuf(ent.chans, ent.len, ent.rate));
+                }
+              }
+            }
+
+            const snap = buf.slice(0);
+            const wav = tryParseFloat32Wav(snap);
+            if (wav) {
+              storeLru(byteLen, fp, snap, wav.chans, wav.len, wav.rate);
+              return Promise.resolve(buildAudioBuf(wav.chans, wav.len, wav.rate));
+            }
+
+            return Promise.resolve(origDecode(buf)).then((decoded) => {
+              if (
+                decoded &&
+                decoded.numberOfChannels > 0 &&
+                decoded.length > 0 &&
+                decoded.sampleRate > 0 &&
+                typeof decoded.getChannelData === "function"
+              ) {
+                const ch = decoded.numberOfChannels;
+                const dChans = new Array(ch);
+                for (let c = 0; c < ch; c++) dChans[c] = new Float32Array(decoded.getChannelData(c));
+                storeLru(byteLen, fp, snap, dChans, decoded.length, decoded.sampleRate);
+              }
+              return decoded;
+            });
+          };
+        }
+        const origResume = typeof ac.resume === "function" ? ac.resume.bind(ac) : null;
+        if (origResume) {
+          ac.resume = () => {
+            if (ac.state !== "suspended") return origResume();
+            if (!ac._resuming) {
+              const p = origResume();
+              if (p && typeof p.finally === "function") {
+                ac._resuming = p.finally(() => { ac._resuming = null; });
+              } else {
+                return p;
+              }
+            }
+            return ac._resuming;
+          };
+        }
+      }
+      if (ac && ac.state === "suspended" && !ac._resuming) {
+        const p = ac.resume();
+        if (p && typeof p.finally === "function") {
+          if (!ac._resuming) ac._resuming = p.finally(() => { ac._resuming = null; });
+          if (typeof ac._resuming.catch === "function") ac._resuming.catch(() => {});
+        }
+      }
+      return ac;
     }
 
     function sanitizeStem(raw) {
