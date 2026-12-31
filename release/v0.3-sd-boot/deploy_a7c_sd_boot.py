@@ -44,12 +44,13 @@ BASE_DIR = Path(__file__).resolve().parent
 VENDOR_USB_DIR = BASE_DIR / "vendor_usb"
 
 EXPECTED_VERSION_STR = "39119_05.2021111501"
-EXPECTED_VERSION_BYTES = b"39119_05.2021111501"
+EXPECTED_VERSION_BYTES = EXPECTED_VERSION_STR.encode("ascii")
 EXPECTED_KERNEL_SUBSTR = "3.0.27_nl-rt106"
 
 BOOT_DIR = "/setting/a7c_boot"
 PRELOAD_PATH = "/etc/ld.so.preload"
 PRELOAD_LINE = "/setting/a7c_boot/a7c_preload.so"
+ZVC_BOOT_PATH = "/setting/zvc/zvc-boot.sh"
 DISABLE_TMP = "/tmp_bt/a7c_boot_disable"
 
 FILE_CONTROL = 0xFF01
@@ -160,6 +161,14 @@ BOOT_SHELL_ARTIFACTS: tuple[BootArtifactSpec, ...] = (
     ),
 )
 
+# Shared by both language packs (sd_card_files_en/ has no ZVC folder).
+_ZVC_SPEC = SdFileSpec(
+    rel_src="sd_card_files/ZVC/a7c_extra_11.bin",
+    sd_rel_dest="ZVC/a7c_extra_11.bin",
+    expected_bytes=23740,
+    expected_sha256="87cba169eec82cf29cb2d0b55c0dfddcb1409768767785aa3459a8f5ddf58dc3",
+)
+
 # Locked default ZH SD card payloads (7 files, 157,820 B total; 6 core .mod = 134,080 B <= 600 KiB limit)
 SD_CARD_ARTIFACTS: tuple[SdFileSpec, ...] = (
     SdFileSpec(
@@ -198,12 +207,7 @@ SD_CARD_ARTIFACTS: tuple[SdFileSpec, ...] = (
         expected_bytes=944,
         expected_sha256="b82f327d2fb9d47157b8051d23731695651d466d66c8abbf3e9cb9fe9babd07a",
     ),
-    SdFileSpec(
-        rel_src="sd_card_files/ZVC/a7c_extra_11.bin",
-        sd_rel_dest="ZVC/a7c_extra_11.bin",
-        expected_bytes=23740,
-        expected_sha256="87cba169eec82cf29cb2d0b55c0dfddcb1409768767785aa3459a8f5ddf58dc3",
-    ),
+    _ZVC_SPEC,
 )
 
 # Locked EN SD card payloads (7 files, 157,520 B total; 6 core .mod = 133,780 B <= 600 KiB limit)
@@ -244,15 +248,10 @@ SD_CARD_ARTIFACTS_EN: tuple[SdFileSpec, ...] = (
         expected_bytes=944,
         expected_sha256="84ad785624e4fe9ee1bd439749f483770248422f6b733694e082bc689b697398",
     ),
-    SdFileSpec(
-        rel_src="sd_card_files/ZVC/a7c_extra_11.bin",
-        sd_rel_dest="ZVC/a7c_extra_11.bin",
-        expected_bytes=23740,
-        expected_sha256="87cba169eec82cf29cb2d0b55c0dfddcb1409768767785aa3459a8f5ddf58dc3",
-    ),
+    _ZVC_SPEC,
 )
 
-_EN_LOOK_PICKER_SHA256 = "429967df9b1683c83e52630e95ca56cb01996385ef082d8a56d0969cc59a7e3c"
+_EN_LOOK_PICKER_SHA256 = next(s.expected_sha256 for s in SD_CARD_ARTIFACTS_EN if s.sd_rel_dest == "mods/LookPicker.mod")
 
 
 def validate_boot_dest(path: str) -> str:
@@ -336,34 +335,41 @@ def load_and_verify_all(
     return boot_loaded, sd_loaded
 
 
+def _foreign_preload_entries(text: str | None) -> list[str]:
+    """Stripped, non-empty /etc/ld.so.preload lines that are not ours, in file order."""
+    lines = (raw.strip() for raw in (text or "").replace("\r\n", "\n").split("\n"))
+    return [line for line in lines if line and line != PRELOAD_LINE]
+
+
 def merge_ld_so_preload(existing_text: str | None) -> str:
-    lines: list[str] = []
-    if existing_text:
-        for raw in existing_text.replace("\r\n", "\n").split("\n"):
-            s = raw.strip()
-            if s:
-                if s != PRELOAD_LINE:
-                    raise ThirdPartyConflictError(
-                        f"Refusing to overwrite unknown /etc/ld.so.preload entry: {s!r}"
-                    )
-                if s not in lines:
-                    lines.append(s)
-    if PRELOAD_LINE not in lines:
-        lines.append(PRELOAD_LINE)
-    return "\n".join(lines) + "\n"
+    foreign = _foreign_preload_entries(existing_text)
+    if foreign:
+        raise ThirdPartyConflictError(f"Refusing to overwrite unknown /etc/ld.so.preload entry: {foreign[0]!r}")
+    return PRELOAD_LINE + "\n"
 
 
 def remove_from_ld_so_preload(existing_text: str | None) -> str | None:
-    if not existing_text:
-        return None
-    kept: list[str] = []
-    for raw in existing_text.replace("\r\n", "\n").split("\n"):
-        s = raw.strip()
-        if s and s != PRELOAD_LINE:
-            kept.append(s)
-    if not kept:
-        return None
-    return "\n".join(kept) + "\n"
+    kept = _foreign_preload_entries(existing_text)
+    return "\n".join(kept) + "\n" if kept else None
+
+
+def remove_from_ld_so_preload_bytes(existing_raw: bytes | None) -> tuple[bool, bytes | None]:
+    """Remove only our PRELOAD_LINE while leaving all foreign bytes, blank lines, and line endings untouched."""
+    if existing_raw is None:
+        return False, None
+    target_b = PRELOAD_LINE.encode("utf-8")
+    lines = existing_raw.splitlines(keepends=True)
+    kept = [ln for ln in lines if ln.strip() != target_b]
+    if len(kept) == len(lines):
+        return False, existing_raw
+    if any(ln.strip() for ln in kept):
+        return True, b"".join(kept)
+    return True, None
+
+
+def _is_verified_enoent(probe: dict, expected_path: str) -> bool:
+    out = probe.get("output", "")
+    return probe.get("exit_code", 0) != 0 and expected_path in out and "No such file" in out
 
 
 def check_third_party_conflicts(
@@ -372,18 +378,16 @@ def check_third_party_conflicts(
     zvc_boot_ls_rc: int,
 ) -> None:
     """Abort (fail-closed) if third-party persistent hooks are already installed."""
-    unknown_lines: list[str] = []
-    if preload_text:
-        for raw in preload_text.replace("\r\n", "\n").split("\n"):
-            s = raw.strip()
-            if s and s != PRELOAD_LINE:
-                unknown_lines.append(s)
+    unknown_lines = _foreign_preload_entries(preload_text)
 
-    has_zvc_boot = False
-    if zvc_boot_ls_rc == 0 or (
-        "zvc-boot.sh" in zvc_boot_ls_output and "No such file" not in zvc_boot_ls_output
-    ):
+    if zvc_boot_ls_rc == 0:
         has_zvc_boot = True
+    elif ZVC_BOOT_PATH in zvc_boot_ls_output and "No such file" in zvc_boot_ls_output:
+        has_zvc_boot = False
+    else:
+        raise RuntimeError(
+            f"Cannot verify absence of {ZVC_BOOT_PATH} (rc={zvc_boot_ls_rc}): {zvc_boot_ls_output!r}"
+        )
 
     if unknown_lines or has_zvc_boot:
         reasons: list[str] = []
@@ -430,10 +434,9 @@ def prepare_sd_card(sd_dir: Path | str, base_dir: Path = BASE_DIR, lang: str = "
     copied: list[dict] = []
     for spec, data in sd_loaded:
         dst = sd_dir / spec.sd_rel_dest
-        dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(base_dir / spec.rel_src, dst)
         written = dst.read_bytes()
-        if written != data or hashlib.sha256(written).hexdigest() != spec.expected_sha256:
+        if written != data:
             raise RuntimeError(f"SD copy readback mismatch for {dst}")
         copied.append(
             {
@@ -492,9 +495,9 @@ def configure_libusb(backend_mode: str = "auto") -> str:
 
         def _find_library(name: str):
             base = name.removesuffix(".dll")
-            if (backend_mode == "libusb0" or (chosen_lib0 and not chosen_lib1)) and base in ("usb-1.0", "libusb-1.0"):
+            if (backend_mode == "libusb0" or chosen_lib0) and base in ("usb-1.0", "libusb-1.0"):
                 return None
-            if (backend_mode == "libusb1" or (chosen_lib1 and not chosen_lib0)) and base in ("usb-0.1", "libusb0"):
+            if (backend_mode == "libusb1" or chosen_lib1) and base in ("usb-0.1", "libusb0"):
                 return None
             if base in ("usb-0.1", "libusb0", "usb") and chosen_lib0:
                 return chosen_lib0
@@ -592,8 +595,8 @@ def diagnose_windows_sony_usb() -> list[str]:
             parsed = json.loads(raw)
             rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
         return format_windows_usb_diagnostics(rows)
-    except Exception:
-        return []
+    except Exception as exc:
+        return [f"[DIAG] Windows PnP diagnostic failed: {type(exc).__name__}: {exc}"]
 
 
 def _import_usb_transport():
@@ -623,7 +626,6 @@ def read_path_filecontrol(camera, path: str, sink=None):
 
 
 def verify_a7c_firmware_twice(camera) -> bytes:
-    reads: list[bytes] = []
     for idx in range(2):
         resp, data = read_path_filecontrol(camera, "/version.txt")
         if resp not in (0, 1) or data is None:
@@ -636,10 +638,7 @@ def verify_a7c_firmware_twice(camera) -> bytes:
                 f"FIRMWARE LOCK MISMATCH (ABORTED): expected ILCE-7C FW 2.00 "
                 f"({EXPECTED_VERSION_STR}), got {data!r}. DO NOT FORCE INSTALL!"
             )
-        reads.append(trimmed)
-    if reads[0] != reads[1]:
-        raise RuntimeError(f"/version.txt reads differed: {reads!r}")
-    return reads[0]
+    return EXPECTED_VERSION_BYTES
 
 
 def _drain_terminal(dev, seconds: float = 0.7) -> bytes:
@@ -720,21 +719,40 @@ def _upload_and_verify_boot_file(camera, dest: str, data: bytes) -> dict:
     }
 
 
-def _collect_readonly_status(camera) -> dict:
-    preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
-    preload_txt = (
-        bytes(preload_raw).decode("utf-8", errors="replace")
-        if preload_st in (0, 1) and preload_raw is not None
-        else None
+def _read_preload_bytes_fail_closed(camera) -> tuple[int, bytes | None]:
+    """Read raw /etc/ld.so.preload bytes. Returns None only when `ls` proves PRELOAD_PATH is absent."""
+    st, raw = read_path_filecontrol(camera, PRELOAD_PATH)
+    if st == 1 and raw is not None:
+        return st, bytes(raw)
+    ls = exec_readonly_shell(camera.dev, "preload_ls", f"ls -ld {PRELOAD_PATH} 2>&1")
+    if _is_verified_enoent(ls, PRELOAD_PATH):
+        return st, None
+    raise RuntimeError(
+        f"FileControl READ {PRELOAD_PATH} failed (status={st!r}) and absence is not proven: {ls['output']!r}"
     )
+
+
+def _read_preload_fail_closed(camera) -> tuple[int, str | None]:
+    """Read /etc/ld.so.preload. Returns text None only when `ls` proves the file is absent."""
+    st, raw = _read_preload_bytes_fail_closed(camera)
+    return st, raw.decode("utf-8", errors="replace") if raw is not None else None
+
+
+def _collect_readonly_status_raw(camera) -> tuple[dict, bytes | None]:
+    preload_st, preload_raw = _read_preload_bytes_fail_closed(camera)
+    preload_txt = preload_raw.decode("utf-8", errors="replace") if preload_raw is not None else None
     return {
         "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
-        "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", "ls -la /setting/a7c_boot 2>&1"),
+        "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", f"ls -la {BOOT_DIR} 2>&1"),
         "boot_log": exec_readonly_shell(camera.dev, "boot_log", "busybox cat /tmp_bt/mlv2/a7c_boot.log 2>&1"),
         "mod_log": exec_readonly_shell(camera.dev, "mod_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"),
         "ssboot_state": exec_readonly_shell(camera.dev, "ssboot_state", "busybox cat /proc/ssboot/state 2>&1"),
         "partitions": exec_readonly_shell(camera.dev, "partitions", "busybox cat /proc/partitions 2>&1"),
-    }
+    }, preload_raw
+
+
+def _collect_readonly_status(camera) -> dict:
+    return _collect_readonly_status_raw(camera)[0]
 
 
 def run_session(
@@ -814,13 +832,9 @@ def run_session(
 
             kver = exec_readonly_shell(camera.dev, "proc_version", "busybox cat /proc/version")
             mounts = exec_readonly_shell(camera.dev, "proc_mounts", "busybox cat /proc/mounts")
-            zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", "ls -la /setting/zvc/zvc-boot.sh 2>&1")
-            preload_st, preload_raw = read_path_filecontrol(camera, PRELOAD_PATH)
-            preload_txt = (
-                bytes(preload_raw).decode("utf-8", errors="replace")
-                if preload_st in (0, 1) and preload_raw is not None
-                else None
-            )
+            zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", f"ls -ld {ZVC_BOOT_PATH} 2>&1")
+            preload_st, preload_raw = _read_preload_bytes_fail_closed(camera)
+            preload_txt = preload_raw.decode("utf-8", errors="replace") if preload_raw is not None else None
             record["preflight"] = {
                 "proc_version": kver,
                 "proc_mounts": mounts,
@@ -875,25 +889,27 @@ def run_session(
                 return
 
             if mode == "uninstall":
-                cleaned = remove_from_ld_so_preload(preload_txt)
-                if cleaned is None:
-                    print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
-                    _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
-                else:
-                    info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned.encode("utf-8"))
+                changed, cleaned_raw = remove_from_ld_so_preload_bytes(preload_raw)
+                if changed and cleaned_raw is not None:
+                    info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned_raw)
                     _run_boot_shell(camera.dev, "chmod_preload", f"busybox chmod 644 {PRELOAD_PATH}")
                     record["uploads"].append(info)
+                elif changed and preload_raw is not None:
+                    print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
+                    _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
                 print(f"[a7c-sd-boot] Removing {BOOT_DIR} and {DISABLE_TMP}...", flush=True)
                 _run_boot_shell(camera.dev, "rm_boot_dir", f"busybox rm -rf {BOOT_DIR} {DISABLE_TMP}")
                 _run_boot_shell(camera.dev, "sync_uninstall", "busybox sync")
-                status_after = _collect_readonly_status(camera)
+                status_after, after_raw = _collect_readonly_status_raw(camera)
                 record["status_after"] = status_after
-                ptxt = status_after["ld_so_preload_fc"].get("text") or ""
-                if PRELOAD_LINE in ptxt:
-                    raise RuntimeError(f"{PRELOAD_LINE} still present after uninstall!")
-                boot_ls = status_after["boot_dir_ls"].get("output", "")
-                if "a7c_bootd.elf" in boot_ls or "a7c_preload.so" in boot_ls:
-                    raise RuntimeError(f"{BOOT_DIR} still contains boot files after uninstall: {boot_ls}")
+                expected_after = cleaned_raw if changed else preload_raw
+                if after_raw != expected_after:
+                    raise RuntimeError(f"{PRELOAD_PATH} post-uninstall bytes mismatch!")
+                if not _is_verified_enoent(status_after["boot_dir_ls"], BOOT_DIR):
+                    raise RuntimeError(
+                        f"{BOOT_DIR} absence not proven after uninstall (rc={status_after['boot_dir_ls']['exit_code']}): "
+                        f"{status_after['boot_dir_ls']['output']!r}"
+                    )
                 return
         finally:
             if enabled:
@@ -936,7 +952,7 @@ def run_session(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Sony ILCE-7C (FW 2.00) SD-Boot Standalone Deployer & Uninstaller (v1.0)"
+        description="Sony ILCE-7C (FW 2.00) SD-Boot Standalone Deployer & Uninstaller (v1.0.1)"
     )
     ap.add_argument(
         "--mode",

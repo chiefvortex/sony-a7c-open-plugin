@@ -15,7 +15,7 @@
 
 1. **下载解压完整包**：中文用户选 **`a7c-open-plugin-v1.0.1-sd-boot.zip`**；英文界面用户选 **`a7c-open-plugin-v1.0.1-sd-boot-en.zip`**。
 2. **更新 SD 卡（读卡器）**：运行 `install_windows.bat` 选 **`[2]`**（或执行 `deploy_a7c_sd_boot.py --mode prepare-sd --sd-dir <盘符>`），写入 6 个核心最新 `.mod` 与 `a7c_extra_11.bin`。
-3. **原地覆写机身底座（连 USB）**：把 SD 卡插回相机，连接 USB，运行 `install_windows.bat` 选 **`[4]`**（或 `--mode install --confirm-install`）覆写新版 6 件套底座（`73,392 B`）。
+3. **原地覆写机身底座（连 USB）**：把 SD 卡插回相机，连接 USB，运行 `install_windows.bat` 先选 **`[3]`** 只读体检、再选 **`[4]`**（或 `--mode install --confirm-install`）覆写新版 6 件套底座（`73,392 B`）。
 4. **拔电池冷启动**：拔掉 USB 关机 → **拔出电池静置 30 秒以上再装回开机** → 等 10–20 秒即可进入第 7 页 `Mods`！
 
 *(若你需要 `OpenGate32.mod` 或 `SoftSkinMenu.mod`，请另行下载 **`a7c-open-plugin-v1.0.1-optional-mods.zip`** 并先读完各自说明后再拷入 `SD:/mods/`。)*
@@ -32,7 +32,7 @@
 | **0b. 已安装过 `v0.3.x` / `v0.4.0` / `v0.5.x` SD 自启版** | 无需卸载旧版、无需重装 Zadig 驱动！准备 `a7c-open-plugin-v1.0.1-sd-boot.zip`（或英文版 `sd-boot-en.zip`，保留原有 `/ZVC/` 与 `/SOUNDS/`） | ① 用读卡器运行 `--mode prepare-sd`（或 `install_windows.bat` 选 `[2]`）更新 6 个最新核心 `.mod`<br>② 如需无损裁切在根目录建 `CROP`、自定义快门音建 `SOUNDS`<br>③ 插线运行一次 `[3] check-only` + `[4] install` 原地覆盖新版 6 件套底座（`73,392 B`，含根治 Issue #2 的新 `zvc_fl4.ko`）<br>④ 拔线并**拔电池静置 30 秒以上冷启动** | 彻底根治 Issue #2 切包满 8 次报 `-28`、Off 自动清残留 Grid、Auto HDR/DRO 零栈加固，新增 `背屏 60fps`、全英文 `.mod` 可选及 4 插件全面加固，原有 `/ZVC/` 完整保留 |
 | **1. 全新用户**（从未安装过） | 确认机型为 **α7C 一代（`ILCE-7C`）+ FW `2.00`**；开启蓝牙、关闭飞行模式、USB 设为大容量存储 | ① 用读卡器或 `--mode prepare-sd` 把 `mods/`（6 个核心 `.mod`）和 `ZVC/a7c_extra_11.bin` 写入 SD 卡<br>② 照 `DEPLOY_FOR_AGENT.md` 完成两阶段 Zadig `libusb-win32`（`054C:0D29` & `054C:0336`）<br>③ 运行一次 `--mode install --confirm-install`<br>④ 拔线并**拔电池 30 秒冷启动** | 插着插件 SD 卡开机约 10～20 秒自动出现第 7 页 `Mods`；后续加减插件或滤镜再也不用连电脑 |
 | **2. 本项目旧版纯 RAM 测试者**（`v0.1.x` / `v0.2.x`） | 无需卸载驱动！先**拔电池 30 秒**确保清干净旧版内存即可；原卡 `/ZVC/` 自用滤镜**完整保留** | ① 运行 `--mode prepare-sd --sd-dir <盘符>`（或手动把 `sd_card_files/` 拷入 SD 卡根目录）<br>② 连 USB 跑一次 `--mode install --confirm-install` 装入机身引导壳<br>③ 拔线拔电池冷启 | 告别每次重启重连电脑，保留已有全部 `/ZVC/` 滤镜包，一次性解锁 6 大核心插件与专属校色 |
-| **3. 早期阶段 2.3 内测版用户** | 无需重装驱动、无需手动卸载机身文件 | ① 运行 `--mode install --confirm-install`（覆盖最新 6 件套引导壳）<br>② 运行 `--mode prepare-sd` 同步更新 SD 卡 6 个核心 `.mod` 与扩展包 | 无缝升级到最新 `v1.0` 完整套件 |
+| **3. 早期阶段 2.3 内测版用户** | 无需重装驱动、无需手动卸载机身文件 | ① 先用读卡器运行 `--mode prepare-sd` 同步更新 SD 卡 6 个核心 `.mod` 与扩展包<br>② 运行 `--mode install --confirm-install`（覆盖最新 6 件套引导壳） | 无缝升级到最新 `v1.0.1` 完整套件 |
 | **4. 装过「其它第三方持久自启版」的用户** | ⚠️ **强烈警告：必须先彻底卸载第三方自启！** | ① 按原第三方项目的说明移除其持久化自启钩子与预加载配置<br>② 拔电池 30 秒冷启确认菜单回到纯净原厂 6 页签<br>③ 再按“全新用户”步骤检查与安装 | 新版安装器检测到未知 `/etc/ld.so.preload` 或 `/setting/zvc/zvc-boot.sh` 时会自动拦截（退出码 `3`），避免两套钩子冲突 |
 
 ### 附：全量 `.mod` 插件文件名与功能对照表（6 默认核心 + 2 可选）

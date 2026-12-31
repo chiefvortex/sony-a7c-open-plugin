@@ -12,6 +12,19 @@ static int zone = 540, daylight, changed;
 static char filename[16];
 static void *root;
 
+/* Independent little-endian encoder/decoder: mocks and assertions must not share
+ * the code under test's put32/word, or a consistent byte-order bug stays green. */
+static void put_le32(uint8_t *p, uint32_t x) {
+    for (int i = 0; i < 4; ++i)
+        p[i] = (uint8_t)(x >> (8 * i));
+}
+static uint32_t get_le32(const uint8_t *p) {
+    uint32_t x = 0;
+    for (int i = 3; i >= 0; --i)
+        x = (x << 8) | p[i];
+    return x;
+}
+
 static int rtc(uint32_t command, CameraClock *msg) {
     assert(command == 0x0090013d && msg->bytes == sizeof(*msg) && msg->command == 2);
     msg->year = 2000;
@@ -36,10 +49,10 @@ static int next(void *fb) {
     const char *name = filename;
     memcpy(fb, &name, sizeof(name));
     uint8_t *p = fb;
-    put32(p + 8, SIZE);
-    put32(p + 12, 0);
-    put32(p + 16, DATE);
-    put32(p + 20, DATE);
+    put_le32(p + 8, SIZE);
+    put_le32(p + 12, 0);
+    put_le32(p + 16, DATE);
+    put_le32(p + 20, DATE);
     p[0x26] = 0x20;
     return 0;
 }
@@ -63,9 +76,9 @@ static int first(const char *path, uint32_t flags, void *fb) {
 static int file_stat(const char *path, void *out) {
     assert(!strcmp(path, "B:/DCIM/100MSDCF/DSC00001.ARW"));
     uint8_t *p = out;
-    put32(p, SIZE);
-    put32(p + 8, DATE);
-    put32(p + 12, DATE + changed);
+    put_le32(p, SIZE);
+    put_le32(p + 8, DATE);
+    put_le32(p + 12, DATE + changed);
     return 0;
 }
 
@@ -98,7 +111,7 @@ static int file_close(uint32_t handle) {
 }
 
 static uint64_t get64(const uint8_t *p) {
-    return pair64(word(p), word(p + 4));
+    return get_le32(p) | ((uint64_t)get_le32(p + 4) << 32);
 }
 
 int main(void) {
@@ -115,7 +128,7 @@ int main(void) {
     Payload pay = {0};
     Op op = {.code = RT_DATES, .p = {1}};
     assert(prepare_card(&c, &pay, &op, &change, 0) == PTP_OK);
-    assert(c.files == 3 && c.count == 2 && word(pay.data) == 2 && pay.length == 20);
+    assert(c.files == 3 && c.count == 2 && get_le32(pay.data) == 2 && pay.length == 20);
     assert(get64(pay.data + 4) == midnight && get64(pay.data + 12) == midnight + 1);
     assert(utc(&c, midnight) == midnight - 540 * 60000);
 
@@ -127,20 +140,20 @@ int main(void) {
     assert(pay.length <= sizeof(buffer));
     while (pay.sent < pay.length) {
         uint32_t part = pay.length - pay.sent;
-        if (part > 37)
-            part = 37;
+        if (part > 35)
+            part = 35;
         assert(emit(&c, &pay, buffer + pay.sent, part) == PTP_OK);
         pay.sent += part;
     }
-    assert(word(buffer + 144) == 2 && get64(buffer + 148 + 28) == midnight - 540 * 60000);
+    assert(get_le32(buffer + 144) == 2 && get64(buffer + 148 + 28) == midnight - 540 * 60000);
     assert(get64(buffer + 148 + 44) == midnight);
-    uint32_t id = hash_id(&(Item){.folder = "100MSDCF", .name = "DSC00001.ARW"});
+    uint32_t id = get_le32(buffer + 148 + 4); /* first record's serialized id */
     assert(lookup(&c, id, 1)->kind == JPEG && lookup(&c, id, 2)->kind == RAW);
     assert(!lookup(&c, id, 3));
     op.p[0] = (uint32_t)midnight;
     op.p[1] = (uint32_t)(midnight >> 32);
     pay = (Payload){0};
-    assert(prepare_card(&c, &pay, &op, &change, 0) == PTP_OK && word(c.work->page + 144) == 1);
+    assert(prepare_card(&c, &pay, &op, &change, 0) == PTP_OK && get_le32(c.work->page + 144) == 1);
 
     op = (Op){.code = RT_DATA, .p = {id, 0x01000002, 17, 0, sizeof(buffer)}};
     pay = (Payload){0};

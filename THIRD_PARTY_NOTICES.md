@@ -13,7 +13,7 @@
 | [`harrisonzhenghanyu-web/a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) | `343c6199` | **PolyForm Noncommercial 1.0.0**（其 `vendor/zvc_fl4.ko` 按原 `NOTICE` 以 **MIT** 分发） | 感谢其率先在 α7C FW 2.00 真机验证 `zvc_fl4.ko` 实时色彩管线与独立悬浮层路径。 |
 | [`dino2048/ZV-E10-Custom-LUT`](https://github.com/dino2048/ZV-E10-Custom-LUT) | `a30b0180` | **GPL-3.0**（早期 MIT 分支衍生出 `zvc_fl4.ko`） | 感谢其开创性的 `zvc_fl4` 实时 LUT 管线、`FD_*` 协议与微调 / `/ZVC/` 热导入设计思路。 |
 | [`dino2048/zv-e10-toolkit`](https://github.com/dino2048/zv-e10-toolkit) | `c7dc46e6` | **MIT** | 感谢其 Windows 下 Sony USB Service Mode 长度分帧修复（`zve10_senser.py`）与单线程安全会话规范。`vendor_usb/zve10_senser.py` 完整保留其 MIT 许可。 |
-| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baa` | **MIT** | 感谢开源索尼相机 USB 逆向基石项目 `Sony-PMCA-RE`。`vendor_usb/pmca/` 仅封装其纯 Python MIT USB 传输层并完整保留原许可。 |
+| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baa` | **MIT** | 感谢开源索尼相机 USB 逆向基石项目 `Sony-PMCA-RE`。`vendor_usb/pmca/` 取自其纯 Python MIT `pmca` 包（`commands/usb.py` 改为按需延迟导入；v0.3 SD-Boot 发布包另裁掉了部分未使用的命令与驱动文件），并完整保留原许可。 |
 | [`nolan2628/ZVE10-Plugin`](https://github.com/nolan2628/ZVE10-Plugin) | `b5ebe44b` | **GPL-3.0** | 感谢其在 Cortex-A5 `softfp` / `GLIBC` ABI 校验规范方面的工程经验参考。 |
 | [`PCIEARIA/A6400-Extra-Menu`](https://github.com/PCIEARIA/A6400-Extra-Menu) | `542bac01` | **PolyForm Noncommercial 1.0.0** | 感谢其在 BIONZ X 原生菜单与纯 RAM 注入领域的早期探索与经验总结。`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.` |
 | [`jbera123/sony-a7c-jerry`](https://github.com/jbera123/sony-a7c-jerry) | `3f8b2d5a` | **PolyForm Noncommercial 1.0.0** | 感谢其基于本项目适配 α7C 的早期探索与纯 RAM 快门音效行替换思路参考。 |

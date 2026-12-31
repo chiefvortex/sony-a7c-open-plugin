@@ -13,7 +13,7 @@
 | [`harrisonzhenghanyu-web/a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) | `343c6199` | **PolyForm Noncommercial 1.0.0**（其 `vendor/zvc_fl4.ko` 与 `vendor/zvc_all_sel1.elf` 按原 `NOTICE` 以 **MIT** 分发） | 感谢其率先在 α7C FW 2.00 真机验证 `zvc_fl4.ko` 实时色彩管线与 `ux::wgtsys` 悬浮层路径。本项目仅按 MIT 许可封装其 `vendor/zvc_fl4.ko` 并自研了独立无 RWX 的 `zvc_ctl.elf` 与全新「Live-View Glass Rail」`LookPicker.mod` UI（未混用任何 GPL-3.0 代码）。 |
 | [`dino2048/ZV-E10-Custom-LUT`](https://github.com/dino2048/ZV-E10-Custom-LUT) | `a30b0180` | **GPL-3.0**（早期 MIT 分支衍生出 `zvc_fl4.ko`） | 感谢其开创性的 `zvc_fl4` 实时 LUT 管线、`FD_*` 协议与 7 项微调 / `/ZVC/` 热导入 / WBI 工程文档思路。本项目未拷贝其当前 HEAD 的 GPL-3.0 源码，仅在阶段 1 中按 MIT 许可调用早期 MIT 分支移植件 `zvc_fl4.ko`，并参考公开文档设计阶段 2 独立路线。 |
 | [`dino2048/zv-e10-toolkit`](https://github.com/dino2048/zv-e10-toolkit) | `c7dc46e6` | **MIT** | 感谢其 Windows 下 Sony USB Service Mode 长度分帧修复（`zve10_senser.py`）与单线程安全会话规范。`release/beta-stage1-ram/vendor_usb/zve10_senser.py` 完整保留其 MIT 许可。 |
-| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baa` | **MIT** | 感谢开源索尼相机 USB 逆向基石项目 `Sony-PMCA-RE`。`release/beta-stage1-ram/vendor_usb/pmca/` 仅封装其纯 Python MIT USB 传输层并完整保留原许可。 |
+| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baa` | **MIT** | 感谢开源索尼相机 USB 逆向基石项目 `Sony-PMCA-RE`。`release/beta-stage1-ram/vendor_usb/pmca/` 取自其纯 Python MIT `pmca` 包（`commands/usb.py` 改为按需延迟导入），并完整保留原许可。 |
 | [`nolan2628/ZVE10-Plugin`](https://github.com/nolan2628/ZVE10-Plugin) | `b5ebe44b` | **GPL-3.0** | 感谢其在 Cortex-A5 `softfp` / `GLIBC` ABI 门禁方面的工程经验参考（本项目的 `tools/verify_elf_abi.py` 为零依赖独立重写实现，未拷贝其 GPL-3.0 源码）。 |
 | [`PCIEARIA/A6400-Extra-Menu`](https://github.com/PCIEARIA/A6400-Extra-Menu) | `542bac01` | **PolyForm Noncommercial 1.0.0** | 感谢其在 BIONZ X 原生菜单与纯 RAM 注入领域的早期探索与经验总结。`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.` |
 
@@ -55,4 +55,4 @@ SOFTWARE.
    - 本仓库汇总发布页面、文档、工具、UI 设计及编译分发包采用 **PolyForm Noncommercial License 1.0.0**，**严禁任何商业用途**。
    - 任何引用、移植、二次开发或分发，均必须在显眼位置注明来源 **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)** 并保留 `Required Notice:` 声明。
 2. **第三方开源 `.cube` 3D LUT 素材说明**：
-   - 用户如自行使用 `tools/a7c_pack_lut_bundle.py` 将社区开源 `.cube` LUT（例如采用 MIT 或 CC-BY-4.0 许可的公开胶片/电影模拟 LUT）打包进 SD 卡 `/ZVC/*.bin` 分享给他人进行非商业测试，请务必遵循原 `.cube` 作者的许可证要求，在旁附带 `CREDITS.txt` 注明原 LUT 仓库、作者姓名与许可证类型，切勿将他人的开源 LUT 当作自有商业素材售卖。
+   - 用户如自行使用 `a7c_pack_lut_bundle.py` 将社区开源 `.cube` LUT（例如采用 MIT 或 CC-BY-4.0 许可的公开胶片/电影模拟 LUT）打包进 SD 卡 `/ZVC/*.bin` 分享给他人进行非商业测试，请务必遵循原 `.cube` 作者的许可证要求，在旁附带 `CREDITS.txt` 注明原 LUT 仓库、作者姓名与许可证类型，切勿将他人的开源 LUT 当作自有商业素材售卖。

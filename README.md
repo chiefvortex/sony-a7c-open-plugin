@@ -15,7 +15,7 @@
 
 这是一个专为 **Sony α7C 一代（`ILCE-7C`，原厂固件 `Ver. 2.00`）** 打造的**开源 SD 卡脱机功能扩展套件**——在不修改相机 `/usr` 或刷写任何固件分区的前提下，为 α7C 带来一套可通过第 7 页 `Mods` 菜单或触控直接调用的现代机身能力：
 
-- 🎨 **机内创意外观与胶片模拟（`LookPicker.mod` v2.3.1）**：内置 α7C 专属新调校 18 档直出预设（索尼创意外观 / 富士胶片模拟 / 理光 GR）+ 6 轴微调 + 无限次 `/ZVC/` `.cube` 滤镜热导入 + `SD:/ZVC/LOOK_LOG.TSV` 切换日志；
+- 🎨 **机内创意外观与胶片模拟（`LookPicker.mod` v2.3.1）**：内置 α7C 专属新调校 18 档直出预设（索尼创意外观 / 富士胶片模拟 / 理光 GR）+ 6 轴微调 + 无限次 `/ZVC/` `.bin` 滤镜包热导入（`.cube` 先用附带工具转换） + `SD:/ZVC/LOOK_LOG.TSV` 切换日志；
 - 👆 **原生全菜单与弹窗触控（`MenuTouchFull.mod` v3.5.4）**：直接点按/滑动操作原生主菜单、`Fn` 12 宫格、左侧参数列与确认弹窗；
 - 🖥️ **背屏硬件色彩校准（`ScreenCal.mod` v2.3.0）**：纯硬件显示管线实时矫正 α7C 背屏偏黄偏绿，提供 sRGB D65 预设与 8 轴微调，**绝不影响直出 JPG / RAW 色彩**；
 - 📐 **取景构图遮罩与无损裁切（`AspectCrop.mod` v1.1）**：9 档宽银幕/中画幅取景框（含 `65:24` XPan）与机内频域无损 JPEG 裁切（输出至 `SD:/CROP/`）；
@@ -68,7 +68,7 @@
   - **⚠️ 必看使用说明**：① 仅支持 **ILCE-7C FW 2.00** + **4K 24p NTSC**（不支持 PAL 4K 25p）；② 开关操作须在**全画幅拍照实时取景**下点击（兼容显示质量标准/高、EVF 与 `RearLcd60fps` 60fps；APS-C 拍照提示 `需全幅 xx`，录像/回放提示 `需P档 xx`/`需P关 xx` 且零写入/零 MMIO）；③ **暖开关机提示**：建议关机前先在拍照档关闭 OpenGate；若忘记关闭就直接电源键关机，下次开机**不要直接按录制**，先切回全幅拍照档点一次（会显示 `OFF(130)` 干净还原），要续录再点一次进 `3:2 ON`；④ 纯 RAM 运行，`libmpr.so` `tkhd` Hook 启用后随进程常驻，仅在拔电池 30 秒冷启动后彻底移除。
 - **`LookPicker.mod` v2.3.1（新色彩标定 + `SD:/ZVC/LOOK_LOG.TSV` 切换日志）**：
   - 同步更新 α7C 18 档内置预设标定数据；在卡内已存在 `/ZVC/` 目录的前提下，收起面板且有效状态真实变化时向 `SD:/ZVC/LOOK_LOG.TSV` 追加 11 列纯文本记录（面板打开/调参期间 0 写卡，64 KiB 自动轮转，不建目录，全程 fail-silent，便于外部工具按 EXIF 时间窗整理照片）。
-- **`v0.6.0` 底座与 4 插件加固要点**：
+- **`v1.0` 底座与 4 插件加固要点**：
   - **机身引导壳 + 内核 `zvc_fl4.ko`（`71.7 KiB`）**：新增两代 Grid Bank（`current` / `previous`）+ `vfree` 延后回收彻底根治 Issue #2 满 8 次报错（实测 30+ 次无 `-28`）、Off 清残留 3D LUT Grid、Auto HDR/DRO 零栈 Gamma 路径、以及 `mlv2_guard` / `a7c_bootd` / `core.bin` 的 `SIGSTOP`/I-Cache/原子 `boot.guard`/热路径写序/AAPCS 栈对齐与蓝牙重启 `/tmp_bt` 重同步；
   - **`ShutterSound` v2.2 & `ScreenCal` v2.3.0 & `AspectCrop` v1.1 & `LookPicker` v2.3.1**：分别解决信号量全局 GOT 死锁/132B 越界、息屏/VPH 复位总线挂死与黑屏、跨帧 PrFILE 写句柄阻塞关机及 `/dev/mmca*` 与日志膨胀隐患。
 - **阶段 3 核心插件细节**：
@@ -81,7 +81,7 @@
   - **主菜单选项值同步与防跳变**：补全触控切页签/滑页/点页点时原生菜单模型同步链与跨页签模式预备，彻底解决此前切页后右列显示值及二级弹窗高亮项停留在默认第 1 项的问题，同时修复 Tab 1 第 4 页与空「我的菜单」页滑页，并加入异步写入窗口与忙态守卫；
   - **`Fn` 12 宫格右列死角修复 + 拍摄左侧列表 + 通用确认弹窗**：扩展 `Fn` 网格热区解决最右列（右上/右下）难按问题，并完整支持 `ISO` / 白平衡 / 对焦等左侧竖列（防重叠抢触、拖动滚动、轻点进入）及回放删除/重置/格式化/警告弹窗安全二次确认（兄弟浮层展开时自动让出触控）。
 - **`AspectCrop` v1.1（构图遮罩与机内无损裁切）**：
-  - **9 档自定义构图比例**：内置 `17:6`、`65:24`（哈苏 XPan，默认）、`2.39:1`、`2.35:1`、`21:9`、`7:6`、`5:4`、`4:5`、`9:16`（已剔除机身自带 `3:2/4:3/16:9/1:1`），支持 `45% / 70% / 全黑 / 仅线框` 4 种遮幅样式、`无 / 构图框 / 三分线` 3 种辅助线与 `去底栏 / 全屏` 2 种显示区域；
+  - **9 档自定义构图比例**：内置 `17:6`、`65:24`（哈苏 XPan，默认）、`2.39:1`、`2.35:1`、`21:9`、`7:6`、`5:4`、`4:5`、`9:16`（已剔除机身自带 `3:2/4:3/16:9/1:1`），支持 `45% / 75% / 全黑 / 仅线框` 4 种遮幅样式、`无 / 构图框 / 三分线` 3 种辅助线与 `去底栏 / 全屏` 2 种显示区域；
   - **取景联动与零残留**：开启遮罩时纯内存自动隐藏索尼原生九宫格（关闭自动还原，绝不修改 `Backup.bin`）；进入菜单、`Fn` 或回放时自动隐藏，退出自动恢复；完整自适应电子取景器（EVF）与背面屏幕（LCD）；
   - **触控 + 物理按键协同**：侧栏打开时支持方向键上下、后拨轮切换比例，中键（OK）确认收起，MENU 键关闭；面板收起后按键 100% 交还相机原厂功能；
   - **SD 卡目录要求与机内真·无损裁切（可选）**：仅用构图遮罩无需额外建目录；**如需开启「`自动裁切`」或点击「`[裁最新]`」，请提前在 SD 卡根目录手动新建全大写空文件夹 `CROP`（`SD:/CROP/`）**。插件会以频域 MCU 级无损方式直出裁剪后 JPG 至 `SD:/CROP/` 并更新 EXIF 宽高与清除未裁缩略图；**绝不修改 `DCIM/` 原图、`.ARW` RAW 文件与机身照片数据库（安全零损库设计）**（裁剪图请用读卡器查看，不会出现在相机回放相册里）；
@@ -100,7 +100,7 @@
 ### 2. α7C 专属机内色彩优化（内置 18 档全面重调 + 实拍对比）
 针对原版上游默认滤镜在 α7C 一代实拍偏灰、欠饱和及肤色/青红偏移的问题，我们针对 α7C 硬件管线对内置 18 档滤镜进行了全新专属调校（技术思路与自助调色指南详见 👉 **[`docs/COLOR_OPTIMIZATION.md`](docs/COLOR_OPTIMIZATION.md)**）。
 
-以下对比图均为同一台 **Sony α7C（FW `2.00`）真机直出实拍**（左为无调色原片参考，**上排蓝色角标为旧版输出，下排橙色角标为本版 α7C 专属优化输出**）：
+以下对比图均为同一台 **Sony α7C（FW `2.00`）真机直出实拍**（左为无调色原片参考，**上排蓝色角标为旧版输出，下排橙色角标为 `v0.3.0` α7C 专属优化输出**）：
 
 - **01–08 索尼创意外观（`ST / PT / NT / FL / FL2 / FL3 / IN / SH`）**：改善旧版偏粉/偏品红与反差发闷，还原通透肤色与 `FL2 / FL3` 青绿暗调质感。
   ![01-08 索尼创意外观对比](docs/assets/color_compare_01_08_sony.jpg)
@@ -145,10 +145,10 @@
 ### 方式二：自己手动安装（Windows 双击菜单 / macOS / Linux）
 不想借助 AI Agent、希望自己一步步手动安装的摄影师，请直接阅读手把手分步教程：
 
-👉 **完整手动安装指南（含两阶段 Zadig 图解步骤、macOS/Linux 命令与常见报错速查）**：**[`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md)**
+👉 **完整手动安装指南（含两阶段 Zadig 分步步骤、macOS/Linux 命令与常见报错速查）**：**[`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md)**
 
 - 下载并解压 `a7c-open-plugin-v1.0.1-sd-boot.zip`（或 `sd-boot-en.zip`）后，Windows 用户直接双击 **`install_windows.bat`**，按 `[1] 离线自检 → [2] 写 SD 卡 → [3] 连线体检/绑驱动 → [4] 安装` 即可完成；macOS / Linux 命令行步骤亦已附在 [`docs/MANUAL_INSTALL.md`](docs/MANUAL_INSTALL.md) 第三节。
-- *(注：`v0.3.1` 已修复旧版 `v0.3.0` 误导入 `axmlparserpy`/`typeconstants` 冗余依赖的问题，Python `3.10`–`3.15` 仅需 `requirements.txt` 中的 3 个最小依赖即可运行。)*
+- *(注：Python `3.10`–`3.15` 仅需 `requirements.txt` 中的 3 个最小依赖即可运行。)*
 
 ### 方式三：自制 SD 卡 `.cube` LUT 滤镜包
 👉 打包与实机导入指南：**[`docs/LUT_IMPORT_GUIDE.md`](docs/LUT_IMPORT_GUIDE.md)**（内置零依赖工具 [`release/v0.3-sd-boot/a7c_pack_lut_bundle.py`](release/v0.3-sd-boot/a7c_pack_lut_bundle.py)）
@@ -212,8 +212,8 @@
 │   ├── COLOR_OPTIMIZATION.md              # 色彩优化说明、对比图与自助适配思路
 │   ├── LUT_IMPORT_GUIDE.md                # .cube 转 .bin 打包与 SD 卡导入指南
 │   ├── MANUAL_INSTALL.md                  # ⭐ 手动安装全流程指南（Windows 双击 / Zadig / macOS / Linux）
-│   ├── UPGRADE_AND_FAQ.md                 # v1.0 升级一键指南、四类用户矩阵与 FAQ
-│   └── assets/                            # 3 张实拍新老对比图（已剥离全部 EXIF/ICC）
+│   ├── UPGRADE_AND_FAQ.md                 # v1.0.1 升级一键指南、分类用户矩阵与 FAQ
+│   └── assets/                            # 3 张实拍新老对比图（已剥离全部 EXIF/ICC）与 2 张微信群二维码
 ├── experimental/
 │   ├── open_gate_fw200/                   # 🧩 可选进阶插件：OpenGate32.mod（中/英版 + 双语使用注意事项）
 │   ├── remote_transfer_fw200/             # 可选 USB 遥控与传输插件、源码及离线测试
@@ -238,7 +238,7 @@
 
 ## 🙏 致谢与合规声明
 
-本项目得以持续推进，离不开 Sony BIONZ X 开源社区各位先驱与协作者的研究成果与贡献——特别感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5）与可选英文 UI / 离线英文音效工坊（PR #13）、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**！谨向 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中列出的全部上游开源仓库（`ivica00/bionz-x-research`、`harrisonzhenghanyu-web/a7c-look-picker`、`dino2048/ZV-E10-Custom-LUT`、`dino2048/zv-e10-toolkit`、`ma1co/Sony-PMCA-RE`、`nolan2628/ZVE10-Plugin`、`PCIEARIA/A6400-Extra-Menu`、`AlphaPrism-dev/prism-mods`、`751K/sony-look-bridge`、`abpy/FujifilmCameraProfiles` 等）致以诚挚谢意。
+本项目得以持续推进，离不开 Sony BIONZ X 开源社区各位先驱与协作者的研究成果与贡献——特别感谢 **`jerry`（[@jbera123](https://github.com/jbera123)）** 贡献 `zvc_fl4.ko`（根治 Issue #2）与 `OpenGate32.mod`、**[@niubima948-ctrl](https://github.com/niubima948-ctrl)** 打造社区配套工具 **[CardPick](https://github.com/niubima948-ctrl/CardPick)**、**[@reproducepark](https://github.com/reproducepark)** 贡献 `SoftSkinMenu.mod`（PR #5）与英文 UI / 离线英文音效工坊（PR #13）、**[@yyffqq261020-yu](https://github.com/yyffqq261020-yu)** 维护 **[FW `2.03` 社区适配版](https://github.com/yyffqq261020-yu/sony-a7c-fw203-adapter)**！谨向 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中列出的全部上游开源仓库（`ivica00/bionz-x-research`、`harrisonzhenghanyu-web/a7c-look-picker`、`dino2048/ZV-E10-Custom-LUT`、`dino2048/zv-e10-toolkit`、`ma1co/Sony-PMCA-RE`、`nolan2628/ZVE10-Plugin`、`PCIEARIA/A6400-Extra-Menu`、`AlphaPrism-dev/prism-mods`、`751K/sony-look-bridge`、`abpy/FujifilmCameraProfiles` 等）致以诚挚谢意。
 
 - **严格非商业用途**：依据 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)，本项目代码、文档与预编译分发包永久免费用于个人摄影师研究与非商业交流，**严禁任何收费代装、淘宝/闲鱼/付费群倒卖、软硬件捆绑或去署名再分发**。
 - **风险提示**：Sony / α7C / ILCE-7C 为 Sony Corporation 注册商标，本项目与索尼公司无关。请务必严格核对固件版本 `Ver. 2.00` 并遵循安全指引。

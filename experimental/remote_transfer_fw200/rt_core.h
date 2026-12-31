@@ -261,9 +261,10 @@ static uint32_t digits(const char *p, unsigned n) {
         v = v * 10 + (*p++ - '0');
     return v;
 }
+#define CLIP_PREFIX "A:/PRIVATE/M4ROOT/CLIP/"
 static int make_path(char *dest, const Item *row, char drive) {
     if (row->kind == MP4) {
-        if (!join(dest, 64, "A:/PRIVATE/M4ROOT/CLIP/", row->name))
+        if (!join(dest, 64, CLIP_PREFIX, row->name))
             return 0;
     } else {
         char dir[24];
@@ -356,7 +357,7 @@ static int collect(Catalog *c, const char *folder) {
         pattern[16] = '/';
         pattern[17] = '*';
         pattern[18] = 0;
-    } else if (!join(pattern, sizeof(pattern), "A:/PRIVATE/M4ROOT/CLIP/", "*"))
+    } else if (!join(pattern, sizeof(pattern), CLIP_PREFIX, "*"))
         return PTP_ERROR;
     pattern[0] = c->letter;
     uint8_t *fb = c->work->leaf;
@@ -598,7 +599,6 @@ static void dates(Catalog *c, Payload *pay) {
     pay->data = c->work->page;
     pay->length = (uint32_t)(p - c->work->page);
 }
-#define CLIP_PREFIX "A:/PRIVATE/M4ROOT/CLIP/"
 static unsigned wire_path_len(const Item *r) {
     return r->kind == MP4 ? sizeof(CLIP_PREFIX "C0000.MP4")
                           : sizeof("A:/DCIM/100MSDCF/DSC00000.JPG");

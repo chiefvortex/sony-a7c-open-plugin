@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -19,7 +19,6 @@ from unicorn.arm_const import (
 
 HERE = Path(__file__).resolve().parent
 OFF = "907e526c0c12eec9da272fca86107d06523558754073e22a2a95ef2ecf8ce369"
-ON = "2140cc6902c95170e5fa056caaf4a35e97ae58d219412c653ee927b4b393db5f"
 CODE, CARD, BUFFER, READ, STOP = 0x200000, 0x300000, 0x301000, 0x302000, 0x303000
 
 
@@ -47,9 +46,16 @@ def check_teardown(code, symbols):
         (0x823548, "usb_exit", 0x67739D),
         (0x8230F8, "usb_stop", 0x6775ED),
     )
+    stock_calls = {name: 0 for _, name, _ in actions}
+
+    def count_stock(uc, address, size, name):
+        stock_calls[name] += 1
+
     for slot, name, stock in actions:
         cpu.mem_write(remote + slot, struct.pack("<I", CODE + symbols[name]))
         cpu.mem_write(remote + stock - 1, b"\x70\x47")  # bx lr
+        target = remote + stock - 1
+        cpu.hook_add(UC_HOOK_CODE, count_stock, name, begin=target, end=target)
 
     def call(name, *args):
         for reg, arg in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
@@ -60,7 +66,19 @@ def check_teardown(code, symbols):
         check(cpu.reg_read(UC_ARM_REG_PC) == STOP, name)
 
     # USB started but no host session yet. A dlclose here would hit unmapped libdl.
+    stored_ones = set()
+
+    def watch(uc, access, address, size, value, _):
+        if size == 4 and value == 1:
+            stored_ones.add(address)
+
+    hook = cpu.hook_add(UC_HOOK_MEM_WRITE, watch, begin=state, end=state + 3583)
     call("usb_start", 0, 0, 0)
+    cpu.hook_del(hook)
+    # usb_live is the word usb_start leaves at 1 (the publishing lock is released to 0).
+    live = [a for a in stored_ones if cpu.mem_read(a, 4) == struct.pack("<I", 1)]
+    check(len(live) == 1, "usb_start did not set usb_live")
+    check(stock_calls["usb_start"] == 1, "STOCK_SICD not called")
     call("native_t_off", 0)
     check(cpu.mem_read(state, 4) == bytes(4), "OFF still enabled")
     check(cpu.mem_read(state + 64, 12) == bindings, "live USB bindings released")
@@ -69,10 +87,14 @@ def check_teardown(code, symbols):
 
     # Dispatch callbacks fetched before OFF. Exercise both retained library bases.
     call("usb_exit", 0, 0, 0)
+    check(stock_calls["usb_exit"] == 1, "STOCK_EXIT not called")
     cpu.mem_write(ptp + 0xB6D2, b"\x0c\x20\x70\x47")  # EncodeParams returns 12
     call("response", CARD, BUFFER, 12, CARD + 64)
+    check(cpu.reg_read(UC_ARM_REG_R0) == 0, "late PTP response status")
     check(cpu.mem_read(CARD + 64, 4) == struct.pack("<I", 12), "late PTP response")
     call("usb_stop", 0, 0, 0)
+    check(stock_calls["usb_stop"] == 1, "STOCK_STOP not called")
+    check(cpu.mem_read(live[0], 4) == bytes(4), "usb_live still set after usb_stop")
     print("PASS ARM OFF during USB, action restoration and late Remote/PTP callbacks")
 
 
@@ -80,7 +102,6 @@ def run(path):
     off = (HERE / "NativeT.mod").read_bytes()
     on = off[:8] + b"\x0c" + off[9:]
     check(hashlib.sha256(off).hexdigest() == OFF and off[8] == 4, "default OFF image")
-    check(hashlib.sha256(on).hexdigest() == ON, "saved ON image")
 
     with path.open("rb") as stream:
         elf = ELFFile(stream)

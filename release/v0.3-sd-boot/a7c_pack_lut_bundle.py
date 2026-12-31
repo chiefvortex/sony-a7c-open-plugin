@@ -20,7 +20,6 @@ import argparse
 import json
 import re
 import struct
-import sys
 import zlib
 from pathlib import Path
 
@@ -234,8 +233,6 @@ def _solve_3x3(A: list[list[float]], b: list[float]) -> list[float]:
     for col in range(3):
         piv = max(range(col, 3), key=lambda r: abs(m[r][col]))
         m[col], m[piv] = m[piv], m[col]
-        if abs(m[col][col]) < 1e-12:
-            return [1.0 if i == col else 0.0 for i in range(3)]
         inv = 1.0 / m[col][col]
         for j in range(col, 4):
             m[col][j] *= inv
@@ -252,7 +249,6 @@ def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[flo
     size = 0
     dmin = [0.0, 0.0, 0.0]
     dmax = [1.0, 1.0, 1.0]
-    title = None
     entries: list[tuple[float, float, float]] = []
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
@@ -261,7 +257,6 @@ def parse_cube(text: str) -> tuple[int, list[float], list[float], list[tuple[flo
         toks = line.split()
         head = toks[0].upper()
         if head == "TITLE":
-            title = line[5:].strip().strip('"')
             continue
         if head == "LUT_3D_SIZE":
             size = int(toks[1])
@@ -397,7 +392,6 @@ def convert_cube_to_recipe(cube_path: Path, look_id: str | None = None, name: st
         rsum = sum(row)
         norm_scale = 1024.0 / rsum if abs(rsum) > 1e-3 else 1024.0
         vals = [_clamp_int(int(round(v * norm_scale)), -4096, 4096) for v in row]
-        # Adjust diagonal so row sum hits ~1024
         matrix.extend(vals)
 
     # 3. Neutral Sony chroma coefficients (matrix + 3D grid represent hue/saturation shifts)
@@ -514,8 +508,6 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"Converted {args.input} -> {args.output} (id={recipe['id']}, name={recipe['name']})")
         return 0
-
-    return 2
 
 
 if __name__ == "__main__":

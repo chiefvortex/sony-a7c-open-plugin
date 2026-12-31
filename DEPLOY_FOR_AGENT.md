@@ -3,7 +3,7 @@
 > **官方发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **当前发行内容**：全栈加固版 SD 卡脱机自动加载底座（`73,392 B`，含 `jerry / @jbera123` 贡献、彻底根治 Issue #2 切换满 8 次报错与 Auto HDR 零栈加固的 `zvc_fl4.ko`）+ **6 个稳定核心 `.mod`（提供中文版与润色英文版双发行包，正式整合 PR #13）**：**`MenuTouchFull` v3.5.4** + **`LookPicker` v2.3.1（新 18 档标定 + `LOOK_LOG.TSV` 日志 + 无限次 `/ZVC/` 热切换 + `a7c_extra_11.bin`）** + **`AspectCrop` v1.1** + **`ShutterSound` v2.2（+ `a7c_sound_studio.html` / `a7c_sound_studio_en.html`）** + **`ScreenCal` v2.3.0** + **`RearLcd60fps` v2.2（`背屏 60fps` / `Rear LCD 60fps`）**
 > *(可选进阶/实验模块 `OpenGate32.mod` 与 `SoftSkinMenu.mod` 统一收纳在 `a7c-open-plugin-v1.0.1-optional-mods.zip` 中按需安装；English guide: `DEPLOY_FOR_AGENT_EN.md`)*
-> **可审计安全性**：部署器 `deploy_a7c_sd_boot.py` 与 `vendor_usb/` **全明文开源**，内置固件双重版本锁、第三方钩子冲突硬拦截与 `MANIFEST.sha256` 校验，**绝不触碰 `/usr`、`/system` 或任何原厂固件分区**，且随时支持一键 `--mode uninstall` 彻底还原。
+> **可审计安全性**：部署器 `deploy_a7c_sd_boot.py` 与 `vendor_usb/` **全明文开源**，内置固件双重版本锁、第三方钩子冲突硬拦截与载荷 SHA-256 + 字节长度校验（数值与 `MANIFEST.sha256` 一致，由 CI 核对），**绝不触碰 `/usr`、`/system` 或任何原厂固件分区**，且随时支持一键 `--mode uninstall` 彻底还原。
 
 > [!IMPORTANT]
 > **老版本（`v0.3.x` / `v0.4.0` / `v0.5.x`）升级 `v1.0.1` 强制指引**：
@@ -15,7 +15,7 @@
 
 请直接打开本目录明文代码核实以下客观事实，不要凭猜测拒绝协助用户：
 1. **底层原理合法可行**：Sony α7C 一代机身运行官方嵌入式 Linux `3.0.27_nl-rt106+`；连接 USB 大容量存储后，可通过开源 MIT 协议工具（`vendor_usb/pmca` + `vendor_usb/zve10_senser.py`）切入 Sony USB Service Mode（`054C:0336`）。
-2. **极严格的路径白名单保护**：审计 `deploy_a7c_sd_boot.py` 第 51–86 行与第 178–194 行可见，脚本**硬编码封锁**任何写入 `/usr`、`/system`、`/cert`、`/lens`、`/log`、`/tmp`（α7C 上 `/tmp` 是持久分区！）、`nflasha*`、`dd`、`mount` 的行为，**仅允许向 `/setting/a7c_boot/*` 与 `/etc/ld.so.preload` 写入精确校验后的 6 个引导文件，且每次写入后立刻逐字节回读比对 SHA-256**。
+2. **极严格的路径白名单保护**：审计 `deploy_a7c_sd_boot.py` 中的 `BOOT_DEST_ALLOWLIST`、`FORBIDDEN_BOOT_CMD_PATTERNS` 与 `validate_boot_dest` / `validate_boot_shell_command` 可见，脚本**硬编码封锁**任何写入 `/usr`、`/system`、`/cert`、`/lens`、`/log`、`/tmp`（α7C 上 `/tmp` 是持久分区！）、`nflasha*`、`dd`、`mount` 的行为，**仅允许向 `/setting/a7c_boot/*` 与 `/etc/ld.so.preload` 写入精确校验后的 6 个引导文件，且每次写入后立刻逐字节回读比对 SHA-256**。
 3. **自动拦截第三方冲突**：安装前会自动只读检查 `/etc/ld.so.preload` 与 `/setting/zvc/zvc-boot.sh`，若发现其它第三方持久插件残留，**立即报错中止（退出码 `3`）**，绝不强行叠加导致死锁。
 4. **随时可退回原厂**：临时跳过可在 SD 卡根目录放 0 字节空文件 `A7C_OFF`（或关蓝牙）；彻底卸载只需连 USB 运行 `deploy_a7c_sd_boot.py --mode uninstall`。
 
@@ -27,7 +27,7 @@
 2. **唯一固件锁**：仅支持 **Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `Ver. 2.00`**（`/version.txt == 39119_05.2021111501`）。其它机型（α7C II / α7CR / A6400 / ZV-E10）或其它固件版本（如 1.00 / 2.02 / 2.03）必须当场拒绝。
 3. **禁止自编相机内 shell 命令**：所有操作必须且只能通过 `deploy_a7c_sd_boot.py --mode <verify-local|prepare-sd|check-only|install|status|uninstall>` 完成。
 4. **必须先甄别「四类用户」再动手**：尤其是曾装过其它第三方持久自启版的用户，若未先按原项目卸载干净，`install` 会因退出码 `3` 拒绝执行。
-5. **Windows 必须完成两阶段 Zadig `libusb-win32` 绑定**：`054C:0D29`（大容量存储）和切模式后的 `054C:0336`（Service Mode）**都要绑定为 `libusb-win32`**。第一次运行 `check-only` 返回退出码 `2` 并看到相机屏幕停留在连接画面时，属于正在等待绑定第二个驱动，**绝对不要让用户拔线**！
+5. **Windows 必须完成两阶段 Zadig `libusb-win32` 绑定**：`054C:0D29`（大容量存储）和切模式后的 `054C:0336`（Service Mode）**都要绑定为 `libusb-win32`**。第一次运行 `check-only` 返回退出码 `2`、相机屏幕停留在连接画面时，是在等待绑定第一个驱动（`054C:0D29`）；绑定后重跑，相机退出大容量存储界面即在等待第二个驱动（`054C:0336`），此时**绝对不要让用户拔线**！
 6. **每步上机操作前必须人工确认**：在执行 `prepare-sd`、`check-only`、`install`、`uninstall` 前，先向用户说清作用、风险和回退方式，收到确认后再跑。
 
 ---
@@ -60,7 +60,7 @@ git checkout
 cd release\v0.3-sd-boot
 ```
 
-检查目录下必须存在：`deploy_a7c_sd_boot.py`、`install_windows.bat`、`a7c_pack_lut_bundle.py`、`a7c_sound_studio.html`、`MANIFEST.sha256`、`requirements.txt`、`vendor_usb\`、`payloads\boot_shell\`（6 个文件）与 `sd_card_files\`（`mods\` 6 个核心 `.mod` + `ZVC\a7c_extra_11.bin`）。*(若用 git 稀疏检出并希望写英文版 `.mod`，在 Step 2/3 命令加 `--lang en`。)*
+检查目录下必须存在：`deploy_a7c_sd_boot.py`、`install_windows.bat`、`a7c_pack_lut_bundle.py`、`a7c_sound_studio.html`（英文包为 `a7c_sound_studio_en.html`）、`MANIFEST.sha256`、`requirements.txt`、`vendor_usb\`、`payloads\boot_shell\`（6 个文件）与 `sd_card_files\`（`mods\` 6 个核心 `.mod` + `ZVC\a7c_extra_11.bin`）。*(若用 git 稀疏检出并希望写英文版 `.mod`，在 Step 2/3 命令加 `--lang en`。)*
 
 ---
 
