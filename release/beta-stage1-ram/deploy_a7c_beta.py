@@ -357,10 +357,11 @@ def validate_camera_preflight(preflight: dict[str, dict]) -> dict:
         )
 
     # Probed one path per command: a combined `ls` prints ENOENT for one path while the other exists.
-    for tag in ("preload_check", "zvc_check"):
+    for tag, expected_path in (("preload_check", "/etc/ld.so.preload"), ("zvc_check", "/setting/zvc")):
         probe = preflight[tag]
-        if probe["exit_code"] == 0 or "No such file or directory" not in probe["output"]:
-            raise RuntimeError(f"Unexpected persistent hook present before pure-RAM deploy:\n{probe['output']}")
+        out = probe["output"]
+        if probe["exit_code"] == 0 or expected_path not in out or "No such file or directory" not in out:
+            raise RuntimeError(f"Unexpected persistent hook present before pure-RAM deploy:\n{out}")
 
     pids = [p for p in preflight["im_pid"]["output"].split() if p.isdigit()]
     if len(pids) != 1:
@@ -400,8 +401,8 @@ def _collect_live_preflight(dev) -> dict[str, dict]:
     out = {
         "proc_version": exec_readonly_shell(dev, "proc_version", "busybox cat /proc/version"),
         "proc_mounts": exec_readonly_shell(dev, "proc_mounts", "busybox cat /proc/mounts"),
-        "preload_check": exec_readonly_shell(dev, "preload_check", "ls -la /etc/ld.so.preload 2>&1"),
-        "zvc_check": exec_readonly_shell(dev, "zvc_check", "ls -la /setting/zvc 2>&1"),
+        "preload_check": exec_readonly_shell(dev, "preload_check", "ls -ld /etc/ld.so.preload 2>&1"),
+        "zvc_check": exec_readonly_shell(dev, "zvc_check", "ls -ld /setting/zvc 2>&1"),
         "im_pid": exec_readonly_shell(dev, "im_pid", "pidof im.elf"),
         "tmp_bt_before": exec_readonly_shell(dev, "tmp_bt_before", "ls -la /tmp_bt 2>&1"),
         "modules_before": exec_readonly_shell(dev, "modules_before", "busybox cat /proc/modules"),

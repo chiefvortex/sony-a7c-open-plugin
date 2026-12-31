@@ -23,7 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Verify HEAD matches the release tag
@@ -65,6 +65,19 @@ jobs:
                   continue
               en_lines.append(l.replace("sd_card_files_en/", "sd_card_files/", 1))
 
+          FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
+
+          def add_bytes(zf: zipfile.ZipFile, arcname: str, data: bytes, mode: int = 0o644) -> None:
+              zi = zipfile.ZipInfo(arcname, date_time=FIXED_ZIP_DT)
+              zi.compress_type = zipfile.ZIP_DEFLATED
+              zi.create_system = 3
+              zi.external_attr = ((0o100000 | mode) & 0xFFFF) << 16
+              zf.writestr(zi, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+          def add_file(zf: zipfile.ZipFile, src_path: Path, arcname: str) -> None:
+              mode = 0o755 if (src_path.stat().st_mode & 0o111) else 0o644
+              add_bytes(zf, arcname, src_path.read_bytes(), mode=mode)
+
           def write_sd_boot_zip(out: Path, english: bool) -> None:
               m_text = "\n".join(en_lines if english else zh_lines) + "\n"
               with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
@@ -79,13 +92,13 @@ jobs:
                       if not english and rel == "a7c_sound_studio_en.html":
                           continue
                       if rel == "MANIFEST.sha256":
-                          zf.writestr(f"v0.3-sd-boot/{rel}", m_text.encode("utf-8"))
+                          add_bytes(zf, f"v0.3-sd-boot/{rel}", m_text.encode("utf-8"))
                           continue
                       if english and rel.startswith("sd_card_files/mods/"):
                           en_src = src / rel.replace("sd_card_files/", "sd_card_files_en/", 1)
-                          zf.write(en_src, arcname=f"v0.3-sd-boot/{rel}")
+                          add_file(zf, en_src, f"v0.3-sd-boot/{rel}")
                           continue
-                      zf.write(p, arcname=f"v0.3-sd-boot/{rel}")
+                      add_file(zf, p, f"v0.3-sd-boot/{rel}")
               print(f"Built {out} ({out.stat().st_size} bytes)")
 
           write_sd_boot_zip(Path("dist") / f"a7c-open-plugin-{tag}-sd-boot.zip", english=False)
@@ -95,18 +108,18 @@ jobs:
               mods_out = Path("dist") / f"a7c-open-plugin-{tag}-all-mods-{lang}.zip"
               with zipfile.ZipFile(mods_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
                   for mod in sorted((src / folder / "mods").glob("*.mod")):
-                      zf.write(mod, arcname=f"mods/{mod.name}")
+                      add_file(zf, mod, f"mods/{mod.name}")
               print(f"Built {mods_out} ({mods_out.stat().st_size} bytes)")
 
           og_dir = Path("experimental/open_gate_fw200")
           ss_dir = Path("experimental/soft_skin_menu_fw200")
           opt_out = Path("dist") / f"a7c-open-plugin-{tag}-optional-mods.zip"
           with zipfile.ZipFile(opt_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-              zf.write(og_dir / "README.md", arcname="OpenGate32/README_OpenGate32.md")
-              zf.write(og_dir / "zh" / "OpenGate32.mod", arcname="OpenGate32/zh/mods/OpenGate32.mod")
-              zf.write(og_dir / "en" / "OpenGate32.mod", arcname="OpenGate32/en/mods/OpenGate32.mod")
-              zf.write(ss_dir / "README.md", arcname="SoftSkinMenu/README_SoftSkinMenu.md")
-              zf.write(ss_dir / "SoftSkinMenu.mod", arcname="SoftSkinMenu/mods/SoftSkinMenu.mod")
+              add_file(zf, og_dir / "README.md", "OpenGate32/README_OpenGate32.md")
+              add_file(zf, og_dir / "zh" / "OpenGate32.mod", "OpenGate32/zh/mods/OpenGate32.mod")
+              add_file(zf, og_dir / "en" / "OpenGate32.mod", "OpenGate32/en/mods/OpenGate32.mod")
+              add_file(zf, ss_dir / "README.md", "SoftSkinMenu/README_SoftSkinMenu.md")
+              add_file(zf, ss_dir / "SoftSkinMenu.mod", "SoftSkinMenu/mods/SoftSkinMenu.mod")
           print(f"Built {opt_out} ({opt_out.stat().st_size} bytes)")
           PY
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
@@ -284,6 +297,11 @@ jobs:
           """)
           Path("dist/RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           PY
+
+          git fetch --no-tags origin "+refs/tags/${RELEASE_TAG}:refs/remotes/origin-release-tag"
+          REMOTE_TAG_COMMIT="$(git rev-parse --verify "refs/remotes/origin-release-tag^{commit}")"
+          BUILT_COMMIT="$(git rev-parse HEAD)"
+          [ "$REMOTE_TAG_COMMIT" = "$BUILT_COMMIT" ] || { echo "Remote tag ${RELEASE_TAG} moved to ${REMOTE_TAG_COMMIT} (built ${BUILT_COMMIT})" >&2; exit 1; }
 
           # A missing release starts as a draft so watchers never see it without assets.
           if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then

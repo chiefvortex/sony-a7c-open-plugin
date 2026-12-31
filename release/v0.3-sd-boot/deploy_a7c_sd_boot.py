@@ -50,6 +50,7 @@ EXPECTED_KERNEL_SUBSTR = "3.0.27_nl-rt106"
 BOOT_DIR = "/setting/a7c_boot"
 PRELOAD_PATH = "/etc/ld.so.preload"
 PRELOAD_LINE = "/setting/a7c_boot/a7c_preload.so"
+ZVC_BOOT_PATH = "/setting/zvc/zvc-boot.sh"
 DISABLE_TMP = "/tmp_bt/a7c_boot_disable"
 
 FILE_CONTROL = 0xFF01
@@ -352,6 +353,25 @@ def remove_from_ld_so_preload(existing_text: str | None) -> str | None:
     return "\n".join(kept) + "\n" if kept else None
 
 
+def remove_from_ld_so_preload_bytes(existing_raw: bytes | None) -> tuple[bool, bytes | None]:
+    """Remove only our PRELOAD_LINE while leaving all foreign bytes, blank lines, and line endings untouched."""
+    if existing_raw is None:
+        return False, None
+    target_b = PRELOAD_LINE.encode("utf-8")
+    lines = existing_raw.splitlines(keepends=True)
+    kept = [ln for ln in lines if ln.strip() != target_b]
+    if len(kept) == len(lines):
+        return False, existing_raw
+    if any(ln.strip() for ln in kept):
+        return True, b"".join(kept)
+    return True, None
+
+
+def _is_verified_enoent(probe: dict, expected_path: str) -> bool:
+    out = probe.get("output", "")
+    return probe.get("exit_code", 0) != 0 and expected_path in out and "No such file" in out
+
+
 def check_third_party_conflicts(
     preload_text: str | None,
     zvc_boot_ls_output: str,
@@ -360,11 +380,14 @@ def check_third_party_conflicts(
     """Abort (fail-closed) if third-party persistent hooks are already installed."""
     unknown_lines = _foreign_preload_entries(preload_text)
 
-    has_zvc_boot = False
-    if zvc_boot_ls_rc == 0 or (
-        "zvc-boot.sh" in zvc_boot_ls_output and "No such file" not in zvc_boot_ls_output
-    ):
+    if zvc_boot_ls_rc == 0:
         has_zvc_boot = True
+    elif ZVC_BOOT_PATH in zvc_boot_ls_output and "No such file" in zvc_boot_ls_output:
+        has_zvc_boot = False
+    else:
+        raise RuntimeError(
+            f"Cannot verify absence of {ZVC_BOOT_PATH} (rc={zvc_boot_ls_rc}): {zvc_boot_ls_output!r}"
+        )
 
     if unknown_lines or has_zvc_boot:
         reasons: list[str] = []
@@ -696,29 +719,40 @@ def _upload_and_verify_boot_file(camera, dest: str, data: bytes) -> dict:
     }
 
 
-def _read_preload_fail_closed(camera) -> tuple[int, str | None]:
-    """Read /etc/ld.so.preload. Returns text None only when `ls` proves the file is absent."""
+def _read_preload_bytes_fail_closed(camera) -> tuple[int, bytes | None]:
+    """Read raw /etc/ld.so.preload bytes. Returns None only when `ls` proves PRELOAD_PATH is absent."""
     st, raw = read_path_filecontrol(camera, PRELOAD_PATH)
     if st == 1 and raw is not None:
-        return st, bytes(raw).decode("utf-8", errors="replace")
-    ls = exec_readonly_shell(camera.dev, "preload_ls", f"ls -la {PRELOAD_PATH} 2>&1")
-    if ls["exit_code"] != 0 and "No such file" in ls["output"]:
+        return st, bytes(raw)
+    ls = exec_readonly_shell(camera.dev, "preload_ls", f"ls -ld {PRELOAD_PATH} 2>&1")
+    if _is_verified_enoent(ls, PRELOAD_PATH):
         return st, None
     raise RuntimeError(
         f"FileControl READ {PRELOAD_PATH} failed (status={st!r}) and absence is not proven: {ls['output']!r}"
     )
 
 
-def _collect_readonly_status(camera) -> dict:
-    preload_st, preload_txt = _read_preload_fail_closed(camera)
+def _read_preload_fail_closed(camera) -> tuple[int, str | None]:
+    """Read /etc/ld.so.preload. Returns text None only when `ls` proves the file is absent."""
+    st, raw = _read_preload_bytes_fail_closed(camera)
+    return st, raw.decode("utf-8", errors="replace") if raw is not None else None
+
+
+def _collect_readonly_status_raw(camera) -> tuple[dict, bytes | None]:
+    preload_st, preload_raw = _read_preload_bytes_fail_closed(camera)
+    preload_txt = preload_raw.decode("utf-8", errors="replace") if preload_raw is not None else None
     return {
         "ld_so_preload_fc": {"status": preload_st, "text": preload_txt},
-        "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", "ls -la /setting/a7c_boot 2>&1"),
+        "boot_dir_ls": exec_readonly_shell(camera.dev, "boot_dir_ls", f"ls -la {BOOT_DIR} 2>&1"),
         "boot_log": exec_readonly_shell(camera.dev, "boot_log", "busybox cat /tmp_bt/mlv2/a7c_boot.log 2>&1"),
         "mod_log": exec_readonly_shell(camera.dev, "mod_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"),
         "ssboot_state": exec_readonly_shell(camera.dev, "ssboot_state", "busybox cat /proc/ssboot/state 2>&1"),
         "partitions": exec_readonly_shell(camera.dev, "partitions", "busybox cat /proc/partitions 2>&1"),
-    }
+    }, preload_raw
+
+
+def _collect_readonly_status(camera) -> dict:
+    return _collect_readonly_status_raw(camera)[0]
 
 
 def run_session(
@@ -798,8 +832,9 @@ def run_session(
 
             kver = exec_readonly_shell(camera.dev, "proc_version", "busybox cat /proc/version")
             mounts = exec_readonly_shell(camera.dev, "proc_mounts", "busybox cat /proc/mounts")
-            zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", "ls -la /setting/zvc/zvc-boot.sh 2>&1")
-            preload_st, preload_txt = _read_preload_fail_closed(camera)
+            zvc_ls = exec_readonly_shell(camera.dev, "zvc_boot_ls", f"ls -ld {ZVC_BOOT_PATH} 2>&1")
+            preload_st, preload_raw = _read_preload_bytes_fail_closed(camera)
+            preload_txt = preload_raw.decode("utf-8", errors="replace") if preload_raw is not None else None
             record["preflight"] = {
                 "proc_version": kver,
                 "proc_mounts": mounts,
@@ -854,25 +889,27 @@ def run_session(
                 return
 
             if mode == "uninstall":
-                cleaned = remove_from_ld_so_preload(preload_txt)
-                if cleaned is not None:
-                    info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned.encode("utf-8"))
+                changed, cleaned_raw = remove_from_ld_so_preload_bytes(preload_raw)
+                if changed and cleaned_raw is not None:
+                    info = _upload_and_verify_boot_file(camera, PRELOAD_PATH, cleaned_raw)
                     _run_boot_shell(camera.dev, "chmod_preload", f"busybox chmod 644 {PRELOAD_PATH}")
                     record["uploads"].append(info)
-                elif preload_txt is not None:
+                elif changed and preload_raw is not None:
                     print(f"[a7c-sd-boot] Removing {PRELOAD_PATH}...", flush=True)
                     _run_boot_shell(camera.dev, "rm_preload", f"busybox rm -f {PRELOAD_PATH}")
                 print(f"[a7c-sd-boot] Removing {BOOT_DIR} and {DISABLE_TMP}...", flush=True)
                 _run_boot_shell(camera.dev, "rm_boot_dir", f"busybox rm -rf {BOOT_DIR} {DISABLE_TMP}")
                 _run_boot_shell(camera.dev, "sync_uninstall", "busybox sync")
-                status_after = _collect_readonly_status(camera)
+                status_after, after_raw = _collect_readonly_status_raw(camera)
                 record["status_after"] = status_after
-                ptxt = status_after["ld_so_preload_fc"]["text"]
-                if ptxt is not None and PRELOAD_LINE in ptxt:
-                    raise RuntimeError(f"{PRELOAD_LINE} still present after uninstall!")
-                boot_ls = status_after["boot_dir_ls"].get("output", "")
-                if "a7c_bootd.elf" in boot_ls or "a7c_preload.so" in boot_ls:
-                    raise RuntimeError(f"{BOOT_DIR} still contains boot files after uninstall: {boot_ls}")
+                expected_after = cleaned_raw if changed else preload_raw
+                if after_raw != expected_after:
+                    raise RuntimeError(f"{PRELOAD_PATH} post-uninstall bytes mismatch!")
+                if not _is_verified_enoent(status_after["boot_dir_ls"], BOOT_DIR):
+                    raise RuntimeError(
+                        f"{BOOT_DIR} absence not proven after uninstall (rc={status_after['boot_dir_ls']['exit_code']}): "
+                        f"{status_after['boot_dir_ls']['output']!r}"
+                    )
                 return
         finally:
             if enabled:

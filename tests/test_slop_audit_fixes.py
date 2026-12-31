@@ -95,8 +95,8 @@ class FakeCamera:
             out = "Linux version 3.0.27_nl-rt106"
         elif cmd == "busybox cat /proc/mounts":
             out = "tmpfs /tmp_bt tmpfs rw,relatime 0 0\n"
-        elif cmd.startswith("ls -la "):
-            path = cmd[len("ls -la ") :].removesuffix(" 2>&1")
+        elif cmd.startswith(("ls -la ", "ls -ld ")):
+            path = cmd[7:].removesuffix(" 2>&1")
             if path in self.ls_override:
                 rc, out = self.ls_override[path]
             else:
@@ -159,6 +159,20 @@ class PreloadFailClosedTests(unittest.TestCase):
             run_sd("uninstall", camera)
         self.assertFalse([c for c in camera.commands if " rm " in c])
 
+    def test_unrelated_shell_enoent_is_not_proof_of_absence(self):
+        camera = FakeCamera({}, failed_read=(128, b""))
+        camera.ls_override[sd.PRELOAD_PATH] = (1, "sh: ls: No such file or directory")
+        with self.assertRaisesRegex(RuntimeError, "absence is not proven"):
+            run_sd("check-only", camera)
+        zvc_camera = FakeCamera({})
+        zvc_camera.ls_override[sd.ZVC_BOOT_PATH] = (1, "sh: ls: No such file or directory")
+        with self.assertRaisesRegex(RuntimeError, "Cannot verify absence"):
+            run_sd("install", zvc_camera)
+        zvc_perm = FakeCamera({})
+        zvc_perm.ls_override[sd.ZVC_BOOT_PATH] = (1, f"ls: {sd.ZVC_BOOT_PATH}: Permission denied")
+        with self.assertRaisesRegex(RuntimeError, "Cannot verify absence"):
+            run_sd("check-only", zvc_perm)
+
     def test_genuinely_absent_file_passes_every_mode(self):
         for mode in SD_MODES:
             with self.subTest(mode=mode):
@@ -178,7 +192,32 @@ class PreloadFailClosedTests(unittest.TestCase):
     def test_uninstall_preserves_third_party_line(self):
         camera = FakeCamera({sd.PRELOAD_PATH: f"{OTHER_HOOK}\r\n{sd.PRELOAD_LINE}\r\n".encode()})
         self.assertEqual(run_sd("uninstall", camera), 0)
-        self.assertEqual(camera.files[sd.PRELOAD_PATH], f"{OTHER_HOOK}\n".encode())
+        self.assertEqual(camera.files[sd.PRELOAD_PATH], f"{OTHER_HOOK}\r\n".encode())
+
+    def test_uninstall_leaves_foreign_only_binary_preload_untouched(self):
+        foreign = b"/vendor/\xff/hook.so\r\n"
+        camera = FakeCamera({sd.PRELOAD_PATH: foreign})
+        self.assertEqual(run_sd("uninstall", camera), 0)
+        self.assertEqual(camera.files[sd.PRELOAD_PATH], foreign)
+        self.assertEqual(camera.writes, [])
+        self.assertFalse([c for c in camera.commands if " rm_preload" in c or f"rm -f {sd.PRELOAD_PATH}" in c])
+
+    def test_uninstall_preserves_raw_bytes_when_removing_our_line(self):
+        prefix = b"/vendor/\xff/hook.so\r\n\r\n"
+        camera = FakeCamera({sd.PRELOAD_PATH: prefix + sd.PRELOAD_LINE.encode() + b"\r\n"})
+        self.assertEqual(run_sd("uninstall", camera), 0)
+        self.assertEqual(camera.files[sd.PRELOAD_PATH], prefix)
+
+    def test_post_uninstall_boot_dir_failure_or_stray_file_aborts(self):
+        for override in (
+            (1, f"ls: {sd.BOOT_DIR}: Permission denied"),
+            (0, f"{sd.BOOT_DIR}/stray.bin"),
+        ):
+            with self.subTest(override=override):
+                camera = FakeCamera({sd.PRELOAD_PATH: f"{sd.PRELOAD_LINE}\n".encode()})
+                camera.ls_override[sd.BOOT_DIR] = override
+                with self.assertRaisesRegex(RuntimeError, "absence not proven"):
+                    run_sd("uninstall", camera)
 
     def test_uninstall_removes_file_that_only_held_our_line(self):
         camera = FakeCamera({sd.PRELOAD_PATH: f"{sd.PRELOAD_LINE}\n".encode()})
@@ -221,6 +260,11 @@ class BetaPersistentHookTests(unittest.TestCase):
         for path in ("/etc/ld.so.preload", "/setting/zvc"):
             with self.subTest(path), self.assertRaisesRegex(RuntimeError, "Unexpected persistent hook"):
                 self._run({}, {path: (1, f"ls: {path}: Permission denied")})
+
+    def test_blocks_on_unrelated_shell_enoent(self):
+        for path in ("/etc/ld.so.preload", "/setting/zvc"):
+            with self.subTest(path), self.assertRaisesRegex(RuntimeError, "Unexpected persistent hook"):
+                self._run({}, {path: (1, "sh: ls: No such file or directory")})
 
     def test_passes_only_when_both_are_absent(self):
         self.assertEqual(self._run({}), 0)
@@ -384,6 +428,29 @@ class ReleaseBuildTests(unittest.TestCase):
                 expected = {f"mods/{n[len(folder):]}": d for n, d in pinned.items() if n.startswith(folder)}
                 self.assertEqual(len(expected), 6)
                 self.assertEqual({n: sha256(zf.read(n)) for n in zf.namelist()}, expected)
+
+    def test_zip_hashes_ignore_file_mtime(self):
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build-and-release"]["steps"]
+        build_script = next(s["run"] for s in steps if s["name"] == "Build deterministic release ZIPs and SHA256SUMS.txt")
+        before = (self.dist / "SHA256SUMS.txt").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp2:
+            tree2 = Path(tmp2)
+            tracked = subprocess.run(
+                ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True
+            ).stdout.decode("utf-8").split("\0")
+            for name in filter(None, tracked):
+                target = tree2 / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, target)
+            doc = tree2 / "release" / "v0.3-sd-boot" / "MANUAL_INSTALL.md"
+            os.utime(doc, (1700000000, 1700000000))
+            done = subprocess.run(
+                ["bash", "-c", build_script], cwd=tree2, capture_output=True, text=True,
+                env={**os.environ, "RELEASE_TAG": self.TAG},
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            after = (tree2 / "dist" / "SHA256SUMS.txt").read_text(encoding="utf-8")
+        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":

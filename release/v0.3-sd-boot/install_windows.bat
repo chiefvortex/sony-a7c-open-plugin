@@ -4,7 +4,7 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 echo ============================================================================
-echo  Sony a7C (ILCE-7C FW 2.00) SD-Boot v1.0 Installer ^& Manager
+echo  Sony a7C (ILCE-7C FW 2.00) SD-Boot v1.0.1 Installer ^& Manager
 echo ============================================================================
 echo.
 
@@ -40,6 +40,7 @@ echo   [5] Read camera boot status ^& logs (--mode status)
 echo   [6] Completely uninstall boot shell (--mode uninstall)
 echo   [0] Exit
 echo.
+set "CHOICE="
 set /p CHOICE=Enter choice [0-6]: 
 
 if "%CHOICE%"=="0" exit /b 0
@@ -65,6 +66,7 @@ if "%CHOICE%"=="4" (
     echo.
     echo [CONFIRM] Make sure: ILCE-7C FW 2.00, Bluetooth ON, Airplane Mode OFF, USB=Mass Storage,
     echo           and no third-party persistent mods are installed.
+    set "CONFIRM="
     set /p CONFIRM=Type YES to proceed with install: 
     if /i "!CONFIRM!"=="YES" (
         ".venv\Scripts\python.exe" -B deploy_a7c_sd_boot.py --mode install --confirm-install --usb-backend auto
@@ -78,6 +80,7 @@ if "%CHOICE%"=="5" (
     goto DONE
 )
 if "%CHOICE%"=="6" (
+    set "CONFIRM_UN="
     set /p CONFIRM_UN=Type YES to completely uninstall boot shell from camera: 
     if /i "!CONFIRM_UN!"=="YES" (
         ".venv\Scripts\python.exe" -B deploy_a7c_sd_boot.py --mode uninstall --usb-backend auto
